@@ -21,6 +21,7 @@ tar -xzf "$ROOT/staging/$STAMP/source.tar.gz" -C "$REL"
 echo "$COMMIT" > "$REL/RELEASE_COMMIT"
 cd "$REL"
 echo "→ building image tally-hub:$STAMP"
+docker build -q -f deploy/hub/Dockerfile --target build -t "tally-build:$STAMP" . > /dev/null
 docker build -q -f deploy/hub/Dockerfile -t "tally-hub:$STAMP" . > /dev/null
 IMAGE=$(docker image inspect "tally-hub:$STAMP" --format '{{.Id}}')
 PREV=$(docker inspect tally-finance-1 --format '{{.Image}}' 2>/dev/null || true)
@@ -37,7 +38,7 @@ echo "→ backup"
 TALLY_DATABASE_ROOT=$ROOT/database sh deploy/hub/backup-database.sh
 if [ "$MIGRATE" = "1" ]; then
   echo "→ migrations"
-  docker run --rm --network tally_ledger -v "$REL:/app:ro" -w /app -e TALLY_AGENT_ENABLED=true -e TALLY_AGENT_DATABASE_URL="$(cat $ROOT/database/secrets/admin-url)" node:22-bookworm-slim sh -c "npm ci --ignore-scripts --omit=dev --no-audit --no-fund --loglevel=error --cache /tmp/npm > /dev/null 2>&1 && node scripts/migrate-agent-tools.mjs && node scripts/migrate-core-data.mjs"
+  docker run --rm --network tally_ledger -e TALLY_AGENT_ENABLED=true -e TALLY_AGENT_DATABASE_URL="$(cat $ROOT/database/secrets/admin-url)" "tally-build:$STAMP" sh -c "node scripts/migrate-agent-tools.mjs && node scripts/migrate-core-data.mjs"
 fi
 echo "→ activating"
 docker compose --project-name tally $ARGS -f deploy/hub/active-image.override.yaml up -d --no-deps --no-build finance > /dev/null
@@ -49,5 +50,6 @@ done
 echo "   health: $STATUS"
 curl -fsS -o /dev/null -w "   /finance/ → %{http_code}\n" http://127.0.0.1:3001/finance/
 ln -sfn "$REL" "$ROOT/current.next" && mv -T "$ROOT/current.next" "$ROOT/current"
+docker image rm "tally-build:$STAMP" > /dev/null 2>&1 || true
 echo "→ release $STAMP active ($COMMIT)"
 REMOTE
