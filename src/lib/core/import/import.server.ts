@@ -167,7 +167,8 @@ async function analyseRows(ctx: Ctx, currency: Currency, account: AccountDoc, dr
       )
     : { rows: [] as any[] };
   const candidates = existing.rows.map((r) => ({ id: r.id as string, date: r.date as string, note: (r.note ?? "") as string, kind: r.kind as string, fingerprint: r.source_fingerprint as string | null, payee: r.payee as string | null, effect: (liability ? -1 : 1) * num(r.net), others: (r.others ?? []) as string[] }));
-  const byFingerprint = new Map(candidates.filter((c) => c.fingerprint).map((c) => [c.fingerprint!, c]));
+  const byFingerprint = new Map<string, typeof candidates>();
+  for (const c of candidates) if (c.fingerprint) byFingerprint.set(c.fingerprint, [...(byFingerprint.get(c.fingerprint) ?? []), c]);
   const claimed = new Set<string>();
   const cards = accounts.filter((a) => a.type === "credit_card");
   const banks = accounts.filter((a) => a.type === "bank");
@@ -179,8 +180,8 @@ async function analyseRows(ctx: Ctx, currency: Currency, account: AccountDoc, dr
     base.fingerprint = fp;
     const repeat = seenInFile.get(fp) ?? 0;
     seenInFile.set(fp, repeat + 1);
-    const exact = repeat === 0 ? byFingerprint.get(fp) : undefined;
-    if (exact && !claimed.has(exact.id)) {
+    const exact = (byFingerprint.get(fp) ?? []).find((c) => !claimed.has(c.id));
+    if (exact) {
       claimed.add(exact.id);
       return { ...base, status: "duplicate", matchEventId: exact.id, matchConfidence: 100 };
     }

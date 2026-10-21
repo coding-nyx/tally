@@ -9,22 +9,10 @@ const connectionString = process.env.TALLY_AGENT_DATABASE_URL_FILE ? (await read
 if (!connectionString) { console.error("Set TALLY_AGENT_DATABASE_URL or _FILE"); process.exit(1); }
 const pool = new pg.Pool({ connectionString, max: 1 });
 const db = await pool.connect();
-const NOISE = new Set(["upi","upiout","upiin","neft","nft","imps","rtgs","pos","atm","ach","nach","ecs","mb","ib","txn","ref","to","from","by","transfer","payment","dr","cr","debit","credit","ltd","pvt","limited","private","india","in","the","and","of"]);
-function merchantTokens(text) {
-  const raw = text.normalize("NFKC").toLowerCase().replace(/[\\/|,;:()[\]{}*#_-]+/g, " ");
-  const out = [];
-  for (const token of raw.split(/\s+/).flatMap((t) => t.split("@")[0].split(".")).map((t) => t.trim()).filter(Boolean)) {
-    if (NOISE.has(token) || /^\d+$/.test(token) || /^[a-z]{1,2}$/.test(token) || /\d{6,}/.test(token)) continue;
-    const alpha = token.replace(/\d+/g, "");
-    if (alpha.length < 3) continue;
-    out.push(alpha.slice(0, 32));
-    if (out.length >= 4) break;
-  }
-  return out;
-}
 const normalize = (t) => t.normalize("NFKC").toLowerCase().replace(/[^a-z0-9@. ]+/g, " ").replace(/\s+/g, " ").trim();
+const descriptionKey = (d) => normalize(d).replace(/\d{4,}/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 48);
 function fingerprint(accountId, date, movementMinor, description, reference) {
-  const key = reference && reference.replace(/\D/g, "").length >= 6 ? `ref:${reference.replace(/\s+/g, "").toLowerCase()}` : `desc:${merchantTokens(description).slice(0, 3).join(" ") || normalize(description).slice(0, 40)}`;
+  const key = reference && reference.replace(/\D/g, "").length >= 6 ? `ref:${reference.replace(/\s+/g, "").toLowerCase()}` : `desc:${descriptionKey(description)}`;
   return createHash("sha256").update(`${accountId}|${date}|${movementMinor}|${key}`).digest("hex");
 }
 const summary = { owners: 0, categories: 0, budgets: 0, cardBills: 0, investments: 0, imports: 0, rows: 0, legacyTransactions: 0, linkedEvents: 0 };

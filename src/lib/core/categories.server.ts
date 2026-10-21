@@ -165,6 +165,13 @@ export async function learnFromDecision(ctx: Ctx, currency: Currency, descriptio
   return createRule(ctx, currency, { pattern: key, matchKind: "contains", categoryId: decision.categoryId ?? null, payeeName: decision.payeeName ?? null, transferAccountId: decision.transferAccountId ?? null, source: "learned", priority: 200 });
 }
 
+const regexCache = new Map<string, RegExp>();
+/** Short keywords must match whole words so "lic" never hits "slice" or "amznlpa" never becomes "lpa". */
+function keywordRegex(keyword: string) {
+  let re = regexCache.get(keyword);
+  if (!re) { re = new RegExp(`(?:^|[^a-z0-9])${keyword.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`, "i"); regexCache.set(keyword, re); }
+  return re;
+}
 export type Suggestion = { categoryId: string | null; payeeName: string | null; transferAccountId: string | null; confidence: number; basis: "rule" | "payee" | "keyword" | "none"; ruleId?: string };
 export type Categoriser = (description: string, direction: "in" | "out", accountId?: string) => Suggestion;
 
@@ -200,7 +207,8 @@ export async function buildCategoriser(ctx: Ctx, currency: Currency): Promise<Ca
     let best: { categoryId: string; len: number } | null = null;
     for (const row of keywordRows) {
       if (row.kind !== wantKind) continue;
-      if (raw.includes(row.keyword) || normalized.includes(row.keyword)) if (!best || row.keyword.length > best.len) best = { categoryId: row.categoryId, len: row.keyword.length };
+      const hit = row.keyword.length >= 7 ? raw.includes(row.keyword) || normalized.includes(row.keyword) : keywordRegex(row.keyword).test(normalized) || keywordRegex(row.keyword).test(raw);
+      if (hit && (!best || row.keyword.length > best.len)) best = { categoryId: row.categoryId, len: row.keyword.length };
     }
     if (best) return { categoryId: best.categoryId, payeeName: tokens[0] ? titleCase(tokens[0]) : null, transferAccountId: null, confidence: 55, basis: "keyword" };
     return { categoryId: null, payeeName: tokens[0] ? titleCase(tokens[0]) : null, transferAccountId: null, confidence: 0, basis: "none" };

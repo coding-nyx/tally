@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { parseAmount, parseDate } from "./values.ts";
 import type { Mapping } from "./detect.ts";
-import { merchantTokens, normalizeDescription } from "../text.ts";
+import { normalizeDescription } from "../text.ts";
 
 export type DraftRow = { rowNumber: number; raw: string[]; date: string | null; movementMinor: number | null; description: string; reference: string | null; balanceMinor: number | null; error: string | null };
 /**
@@ -77,8 +77,12 @@ function amountOf(raw: string[], mapping: Mapping, liability: boolean): AmountRe
   return { kind: "ok", movementMinor: isIn ? p.minor * inSign : -p.minor * inSign };
 }
 /** Exact identity of a statement line, stable across files from the same bank. */
+/** Description key that does not depend on the evolving noise-word list: lowercase alphanumerics with long digit runs removed. */
+export function descriptionKey(description: string) {
+  return normalizeDescription(description).replace(/\d{4,}/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 48);
+}
 export function fingerprint(accountId: string, date: string, movementMinor: number, description: string, reference: string | null) {
-  const key = reference && reference.replace(/\D/g, "").length >= 6 ? `ref:${reference.replace(/\s+/g, "").toLowerCase()}` : `desc:${merchantTokens(description).slice(0, 3).join(" ") || normalizeDescription(description).slice(0, 40)}`;
+  const key = reference && reference.replace(/\D/g, "").length >= 6 ? `ref:${reference.replace(/\s+/g, "").toLowerCase()}` : `desc:${descriptionKey(description)}`;
   return createHash("sha256").update(`${accountId}|${date}|${movementMinor}|${key}`).digest("hex");
 }
 /** Infers period and opening/closing from rows (handles newest-first files). */

@@ -1,6 +1,7 @@
 /** Normalisation helpers shared by payee memory, rules and import fingerprints. */
 const NOISE = new Set([
   "upi", "upiout", "upiin", "upi/dr", "upi/cr", "neft", "nft", "imps", "rtgs", "pos", "atm", "ach", "nach", "ecs", "mb", "ib", "txn", "ref", "to", "from", "by", "transfer", "payment", "dr", "cr", "debit", "credit", "ltd", "pvt", "limited", "private", "india", "in", "the", "and", "of",
+  "auto", "autopay", "autodebit", "online", "mobile", "net", "banking", "chq", "cheque", "trf", "fund", "funds", "p2a", "p2m", "vps", "sal", "salary", "bill", "pay", "paid", "paytm", "phonepe", "gpay", "googlepay", "bhim", "ybl", "okaxis", "okhdfcbank", "oksbi", "okicici", "apl", "rapl", "ibl", "axl", "paytmqr", "collect", "request", "int", "inb", "ltd.", "com", "www", "via",
 ]);
 export function normalizeDescription(text: string) {
   return text
