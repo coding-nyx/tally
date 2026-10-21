@@ -11,3 +11,6 @@ dist/
 .env.*
 *.local
 .DS_Store
+.nitro/
+scratch-*.log
+scripts/.*.tmp.mjs

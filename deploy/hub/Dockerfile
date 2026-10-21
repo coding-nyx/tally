@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY . .
-ENV TALLY_DEPLOY_TARGET=node TALLY_BASE_PATH=/finance/ VITE_AUTH_ENABLED=false
+ENV TALLY_DEPLOY_TARGET=node TALLY_BASE_PATH=/finance/
 RUN npm run build
 
 FROM node:22-bookworm-slim AS runtime
