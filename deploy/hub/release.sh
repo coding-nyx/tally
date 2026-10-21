@@ -29,6 +29,9 @@ echo "   image $IMAGE (previous ${PREV:-none})"
 # effective compose config of the running project, pointed at this release's files
 FILES=$(docker inspect tally-finance-1 --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' 2>/dev/null | tr ',' '\n' | grep -v override | sed "s#$ROOT/releases/[^/]*/#$REL/#" | sort -u)
 ARGS=""; for f in $FILES; do [ -f "$f" ] && ARGS="$ARGS -f $f"; done
+# keep the gateway's live Caddyfile bind source so compose sees no change for the gateway service
+CADDY_SRC=$(docker inspect tally-gateway-1 --format '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || true)
+[ -n "$CADDY_SRC" ] && sed -i "s#- ./Caddyfile:/etc/caddy/Caddyfile:ro#- $CADDY_SRC:/etc/caddy/Caddyfile:ro#" deploy/hub/compose.yaml
 printf 'services:\n  finance:\n    image: %s\n' "$IMAGE" > deploy/hub/active-image.override.yaml
 [ -n "$PREV" ] && printf 'services:\n  finance:\n    image: %s\n' "$PREV" > deploy/hub/rollback-image.override.yaml
 ENVV=$(docker inspect tally-finance-1 --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep -E '^TALLY_AGENT_(PUBLIC_ORIGIN|WORKSPACE_ID|TRUSTED_PROXY_IPS)=' | sed 's/^/export /')
@@ -48,7 +51,14 @@ for i in $(seq 1 40); do
   sleep 2
 done
 echo "   health: $STATUS"
+if [ "$STATUS" != healthy ]; then
+  echo "!! new container unhealthy; rolling back to $PREV" >&2
+  docker logs --tail 40 tally-finance-1 >&2 || true
+  [ -n "$PREV" ] && docker compose --project-name tally $ARGS -f deploy/hub/rollback-image.override.yaml up -d --no-deps --no-build finance > /dev/null
+  exit 1
+fi
 curl -fsS -o /dev/null -w "   /finance/ → %{http_code}\n" http://127.0.0.1:3001/finance/
+curl -fsS http://127.0.0.1:3001/finance/api/v3/health && echo
 ln -sfn "$REL" "$ROOT/current.next" && mv -T "$ROOT/current.next" "$ROOT/current"
 docker image rm "tally-build:$STAMP" > /dev/null 2>&1 || true
 echo "→ release $STAMP active ($COMMIT)"
