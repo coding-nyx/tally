@@ -1,43 +1,34 @@
-# Private standalone deployment
+# Private deployment on hub
 
-These files build the Node target at `/finance/`. They are portable deployment templates, not a command to change an existing host. See the root [README](../../README.md) for features, runtime configuration and MCP setup.
+Three containers under the Compose project `tally`: `gateway` (Caddy on 127.0.0.1:9080 behind Tailscale Serve), `finance` (this app on 127.0.0.1:3001, base path `/finance/`) and `database` (PostgreSQL 17, internal network only). Releases live in `~/tally/releases/<stamp>` with `~/tally/current` pointing at the active one; database data, secrets and backups live under `~/tally/database`.
 
-## New installation
+## Release
 
-1. Choose protected persistent database/backup storage and secret files outside the checkout. Provision PostgreSQL 17 with a migration role and restricted runtime role. Do not expose its port on the host.
-2. Review `compose.yaml`, `tailnet-access.compose.yaml` and `postgres.compose.yaml`. The base finance service publishes only a loopback host port. Reuse an existing authorized private HTTPS gateway; never enable public access as a setup shortcut.
-3. Supply `TALLY_AGENT_PUBLIC_ORIGIN`, the stable workspace id, exact observed trusted proxy socket IPs, database root and other required Compose substitutions from a protected operator environment. No `.env` or credentials are committed.
-4. Build using `deploy/hub/Dockerfile` (`npm run build:hub`). Keep the router/assets/server functions under `/finance/` consistently. Apply checksum-tracked agent migrations as a separate reviewed operator action, using migration credentials.
-5. Start with the restricted runtime connection supplied through `TALLY_AGENT_DATABASE_URL_FILE`. The entrypoint `scripts/start-tally.mjs` reads selected secret files without logging their contents.
-6. Verify health, canonical HTTPS redirects, assets/manifest, service readiness and tool discovery. Use a disposable database for write tests before any real import.
-7. Verify database restart, backup and isolated restore. Preserve existing route/security configuration, unrelated services and release rollback assets.
+From a checkout on the workstation:
 
-The bearer override `agent-tools.compose.yaml` is an alternative scoped-access setup. Do not combine access modes blindly or overwrite a running configuration. A trusted socket IP must come from the actual proxy connection, not client-controlled forwarding headers.
-
-## Existing installation / release
-
-- Inspect the running image, effective Compose files and current release before changes. Take a protected backup before activation.
-- Build and verify a candidate separately, with synthetic records and no production mounts/ports. A successful candidate test does not deploy it.
-- Activate only the finance image after rollout authorization; preserve the database, private gateway and network settings. There is no schema migration for the manual tracking extension.
-- Verify the actual private URL, desktop/mobile rendering and live discovery after activation. Refresh MCP clients independently.
-- Never blindly restore an old database or select an older image after financial use; preserve later records and source history.
-
-The current application stores finances in PostgreSQL. Historical notes describing browser-only hosting are superseded. Old browser records remain on their original devices until an explicitly reviewed migration; container/database backups do not contain that old browser storage.
-
-No provider is configured by these templates. No secrets, personal records, live deployment inventory or host-specific addresses belong in public setup documentation.
-
-## Runtime role on a new database
-
-Create `tally_runtime` as a restricted login role before applying migrations, and set its password through the database operator’s protected channel (for example psql’s interactive `\password`, not a literal in shell history). Apply migrations as the database owner/migration role. Grant `CONNECT` on the chosen database and `USAGE` on its schema, then the application needs:
-
-```sql
-GRANT SELECT, INSERT, UPDATE ON tally_agent_workspaces, tally_financial_accounts TO tally_runtime;
-GRANT SELECT, INSERT ON tally_journal_events, tally_journal_postings TO tally_runtime;
-GRANT SELECT, INSERT ON tally_source_files, tally_statements,
-  tally_statement_observations, tally_event_sources, tally_reconciliations,
-  tally_migration_batches, tally_legacy_decisions TO tally_runtime;
+```sh
+deploy/hub/release.sh            # builds on hub, migrates, activates, verifies
+deploy/hub/release.sh --no-migrate
 ```
 
-Keep runtime `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS` and revoke public schema-creation permissions where appropriate for this dedicated database. No runtime DELETE/DDL grant is needed. Migration 0004 conditionally grants its append-only tables if `tally_runtime` already exists; otherwise grant them deliberately after creating the role. Verify with synthetic operations using the runtime connection, not only the migration connection.
+The script:
 
-The historical `provision-database.py` entry point is disabled. Use the role and migration steps above for a new installation. The Caddyfile is a private-ingress template: replace `finance.example.ts.net` with the authorized private hostname and review it separately; do not overwrite an existing gateway configuration. Image override templates require `TALLY_FINANCE_IMAGE` to identify the verified image.
+1. Packs the working tree (`git archive` plus uncommitted changes are **not** included: commit first) and copies it to `~/tally/staging/<stamp>`.
+2. Builds the arm64 image on hub with `deploy/hub/Dockerfile` (`npm ci`, `npm run build:hub`).
+3. Takes a `pg_dump` backup with `backup-database.sh`.
+4. Applies schema migrations with the admin connection (`~/tally/database/secrets/admin-url`) and then the one-time data migration (`scripts/migrate-core-data.mjs`), both idempotent.
+5. Starts the new image with the existing Compose files plus `active-image.override.yaml`, waits for health, checks `/finance/api/v3/health`, and repoints `current`.
+
+Rollback: `docker compose -p tally -f … -f rollback-image.override.yaml up -d --no-deps finance` with the previous image id (printed by the script), or `pg_restore` the dump taken in step 3 if the schema must be reverted (the v3 migration is additive, so the old image keeps working against the migrated database).
+
+## Runtime environment
+
+Set in `tailnet-access.compose.yaml` / `agent-tools.compose.yaml`: `TALLY_AGENT_ENABLED=true`, `TALLY_AGENT_AUTH_MODE=tailnet`, `TALLY_AGENT_PUBLIC_ORIGIN`, `TALLY_AGENT_TRUSTED_PROXY_IPS`, `TALLY_AGENT_WORKSPACE_ID`, `TALLY_AGENT_DATABASE_URL_FILE=/run/secrets/tally_database_url`. Optional: `TALLY_AI_API_KEY_FILE`, `TALLY_ACCESS_TOKENS_FILE`.
+
+## Database roles
+
+`tally_admin` owns the schema and runs migrations. `tally_runtime` is what the app connects as; migration 0005 grants it what it needs (read/write on the v3 tables, insert/update on journals, never delete).
+
+## Backups
+
+`backup-database.sh` writes `~/tally/database/backups/tally-<stamp>.dump` (custom format). Keep copies off the device.

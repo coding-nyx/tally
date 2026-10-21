@@ -10,62 +10,180 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as AgentsRouteImport } from './routes/agents'
-import { Route as ApiAgentRouteImport } from './routes/api.agent'
-import { Route as ApiAgentSplatRouteImport } from './routes/api.agent.$'
+import { Route as AccountsRouteImport } from './routes/accounts'
+import { Route as AssistantRouteImport } from './routes/assistant'
+import { Route as ImportRouteImport } from './routes/import'
+import { Route as InvestmentsRouteImport } from './routes/investments'
+import { Route as SalaryRouteImport } from './routes/salary'
+import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as TransactionsRouteImport } from './routes/transactions'
+import { Route as AccountsIdRouteImport } from './routes/accounts_.$id'
+import { Route as ApiMcpRouteImport } from './routes/api.mcp'
+import { Route as ImportIdRouteImport } from './routes/import_.$id'
+import { Route as ApiV3SplatRouteImport } from './routes/api.v3.$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AgentsRoute = AgentsRouteImport.update({
-  id: '/agents',
-  path: '/agents',
+const AccountsRoute = AccountsRouteImport.update({
+  id: '/accounts',
+  path: '/accounts',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiAgentRoute = ApiAgentRouteImport.update({
-  id: '/api/agent',
-  path: '/api/agent',
+const AssistantRoute = AssistantRouteImport.update({
+  id: '/assistant',
+  path: '/assistant',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiAgentSplatRoute = ApiAgentSplatRouteImport.update({
-  id: '/$',
-  path: '/$',
-  getParentRoute: () => ApiAgentRoute,
+const ImportRoute = ImportRouteImport.update({
+  id: '/import',
+  path: '/import',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InvestmentsRoute = InvestmentsRouteImport.update({
+  id: '/investments',
+  path: '/investments',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SalaryRoute = SalaryRouteImport.update({
+  id: '/salary',
+  path: '/salary',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TransactionsRoute = TransactionsRouteImport.update({
+  id: '/transactions',
+  path: '/transactions',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountsIdRoute = AccountsIdRouteImport.update({
+  id: '/accounts_/$id',
+  path: '/accounts/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMcpRoute = ApiMcpRouteImport.update({
+  id: '/api/mcp',
+  path: '/api/mcp',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ImportIdRoute = ImportIdRouteImport.update({
+  id: '/import_/$id',
+  path: '/import/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV3SplatRoute = ApiV3SplatRouteImport.update({
+  id: '/api/v3/$',
+  path: '/api/v3/$',
+  getParentRoute: () => rootRouteImport,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/agents': typeof AgentsRoute
-  '/api/agent': typeof ApiAgentRouteWithChildren
-  '/api/agent/$': typeof ApiAgentSplatRoute
+  '/accounts': typeof AccountsRoute
+  '/assistant': typeof AssistantRoute
+  '/import': typeof ImportRoute
+  '/investments': typeof InvestmentsRoute
+  '/salary': typeof SalaryRoute
+  '/settings': typeof SettingsRoute
+  '/transactions': typeof TransactionsRoute
+  '/accounts/$id': typeof AccountsIdRoute
+  '/api/mcp': typeof ApiMcpRoute
+  '/import/$id': typeof ImportIdRoute
+  '/api/v3/$': typeof ApiV3SplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/agents': typeof AgentsRoute
-  '/api/agent': typeof ApiAgentRouteWithChildren
-  '/api/agent/$': typeof ApiAgentSplatRoute
+  '/accounts': typeof AccountsRoute
+  '/assistant': typeof AssistantRoute
+  '/import': typeof ImportRoute
+  '/investments': typeof InvestmentsRoute
+  '/salary': typeof SalaryRoute
+  '/settings': typeof SettingsRoute
+  '/transactions': typeof TransactionsRoute
+  '/accounts/$id': typeof AccountsIdRoute
+  '/api/mcp': typeof ApiMcpRoute
+  '/import/$id': typeof ImportIdRoute
+  '/api/v3/$': typeof ApiV3SplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/agents': typeof AgentsRoute
-  '/api/agent': typeof ApiAgentRouteWithChildren
-  '/api/agent/$': typeof ApiAgentSplatRoute
+  '/accounts': typeof AccountsRoute
+  '/assistant': typeof AssistantRoute
+  '/import': typeof ImportRoute
+  '/investments': typeof InvestmentsRoute
+  '/salary': typeof SalaryRoute
+  '/settings': typeof SettingsRoute
+  '/transactions': typeof TransactionsRoute
+  '/accounts_/$id': typeof AccountsIdRoute
+  '/api/mcp': typeof ApiMcpRoute
+  '/import_/$id': typeof ImportIdRoute
+  '/api/v3/$': typeof ApiV3SplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/agents' | '/api/agent' | '/api/agent/$'
+  fullPaths:
+    | '/'
+    | '/accounts'
+    | '/assistant'
+    | '/import'
+    | '/investments'
+    | '/salary'
+    | '/settings'
+    | '/transactions'
+    | '/accounts/$id'
+    | '/api/mcp'
+    | '/import/$id'
+    | '/api/v3/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/agents' | '/api/agent' | '/api/agent/$'
-  id: '__root__' | '/' | '/agents' | '/api/agent' | '/api/agent/$'
+  to:
+    | '/'
+    | '/accounts'
+    | '/assistant'
+    | '/import'
+    | '/investments'
+    | '/salary'
+    | '/settings'
+    | '/transactions'
+    | '/accounts/$id'
+    | '/api/mcp'
+    | '/import/$id'
+    | '/api/v3/$'
+  id:
+    | '__root__'
+    | '/'
+    | '/accounts'
+    | '/assistant'
+    | '/import'
+    | '/investments'
+    | '/salary'
+    | '/settings'
+    | '/transactions'
+    | '/accounts_/$id'
+    | '/api/mcp'
+    | '/import_/$id'
+    | '/api/v3/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AgentsRoute: typeof AgentsRoute
-  ApiAgentRoute: typeof ApiAgentRouteWithChildren
+  AccountsRoute: typeof AccountsRoute
+  AssistantRoute: typeof AssistantRoute
+  ImportRoute: typeof ImportRoute
+  InvestmentsRoute: typeof InvestmentsRoute
+  SalaryRoute: typeof SalaryRoute
+  SettingsRoute: typeof SettingsRoute
+  TransactionsRoute: typeof TransactionsRoute
+  AccountsIdRoute: typeof AccountsIdRoute
+  ApiMcpRoute: typeof ApiMcpRoute
+  ImportIdRoute: typeof ImportIdRoute
+  ApiV3SplatRoute: typeof ApiV3SplatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -77,46 +195,99 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/agents': {
-      id: '/agents'
-      path: '/agents'
-      fullPath: '/agents'
-      preLoaderRoute: typeof AgentsRouteImport
+    '/accounts': {
+      id: '/accounts'
+      path: '/accounts'
+      fullPath: '/accounts'
+      preLoaderRoute: typeof AccountsRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/agent': {
-      id: '/api/agent'
-      path: '/api/agent'
-      fullPath: '/api/agent'
-      preLoaderRoute: typeof ApiAgentRouteImport
+    '/assistant': {
+      id: '/assistant'
+      path: '/assistant'
+      fullPath: '/assistant'
+      preLoaderRoute: typeof AssistantRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/agent/$': {
-      id: '/api/agent/$'
-      path: '/$'
-      fullPath: '/api/agent/$'
-      preLoaderRoute: typeof ApiAgentSplatRouteImport
-      parentRoute: typeof ApiAgentRoute
+    '/import': {
+      id: '/import'
+      path: '/import'
+      fullPath: '/import'
+      preLoaderRoute: typeof ImportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/investments': {
+      id: '/investments'
+      path: '/investments'
+      fullPath: '/investments'
+      preLoaderRoute: typeof InvestmentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/salary': {
+      id: '/salary'
+      path: '/salary'
+      fullPath: '/salary'
+      preLoaderRoute: typeof SalaryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/transactions': {
+      id: '/transactions'
+      path: '/transactions'
+      fullPath: '/transactions'
+      preLoaderRoute: typeof TransactionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/accounts_/$id': {
+      id: '/accounts_/$id'
+      path: '/accounts/$id'
+      fullPath: '/accounts/$id'
+      preLoaderRoute: typeof AccountsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mcp': {
+      id: '/api/mcp'
+      path: '/api/mcp'
+      fullPath: '/api/mcp'
+      preLoaderRoute: typeof ApiMcpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/import_/$id': {
+      id: '/import_/$id'
+      path: '/import/$id'
+      fullPath: '/import/$id'
+      preLoaderRoute: typeof ImportIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v3/$': {
+      id: '/api/v3/$'
+      path: '/api/v3/$'
+      fullPath: '/api/v3/$'
+      preLoaderRoute: typeof ApiV3SplatRouteImport
+      parentRoute: typeof rootRouteImport
     }
   }
 }
 
-interface ApiAgentRouteChildren {
-  ApiAgentSplatRoute: typeof ApiAgentSplatRoute
-}
-
-const ApiAgentRouteChildren: ApiAgentRouteChildren = {
-  ApiAgentSplatRoute: ApiAgentSplatRoute,
-}
-
-const ApiAgentRouteWithChildren = ApiAgentRoute._addFileChildren(
-  ApiAgentRouteChildren,
-)
-
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AgentsRoute: AgentsRoute,
-  ApiAgentRoute: ApiAgentRouteWithChildren,
+  AccountsRoute: AccountsRoute,
+  AssistantRoute: AssistantRoute,
+  ImportRoute: ImportRoute,
+  InvestmentsRoute: InvestmentsRoute,
+  SalaryRoute: SalaryRoute,
+  SettingsRoute: SettingsRoute,
+  TransactionsRoute: TransactionsRoute,
+  AccountsIdRoute: AccountsIdRoute,
+  ApiMcpRoute: ApiMcpRoute,
+  ImportIdRoute: ImportIdRoute,
+  ApiV3SplatRoute: ApiV3SplatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
