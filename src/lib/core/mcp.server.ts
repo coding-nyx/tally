@@ -37,7 +37,7 @@ export function mcpHandler(principal: Principal) {
   const key = `${principal.owner}:${principal.actor}`;
   let handler = handlers.get(key);
   if (!handler) {
-    handler = createMcpHandler(() => buildServer(principal), { legacy: "stateless", responseMode: "json" });
+    handler = createMcpHandler(() => buildServer(principal), { legacy: "stateless", responseMode: "auto" });
     handlers.set(key, handler);
     if (handlers.size > 64) { const first = handlers.keys().next().value!; handlers.get(first)?.close(); handlers.delete(first); }
   }

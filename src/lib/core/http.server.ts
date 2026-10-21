@@ -34,6 +34,7 @@ export async function handleApi(request: Request, env = process.env): Promise<Re
   const path = url.pathname.replace(/\/+$/, "");
   const idx = path.indexOf("/api/");
   const route = idx >= 0 ? path.slice(idx + 5) : "";
+  if (route === "v3/health" && request.method === "GET") return json({ ok: true, status: "ready", version: 3 });
   try {
     const principal = authenticate(request, env);
     const owner = principal.owner;
