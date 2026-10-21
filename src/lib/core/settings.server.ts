@@ -1,5 +1,5 @@
 import type { Ctx } from "./db.server.ts";
-import { num } from "./db.server.ts";
+import { num, audit } from "./db.server.ts";
 import { fail } from "./errors.ts";
 import type { Currency } from "./money.ts";
 import { requireCategory } from "./categories.server.ts";
@@ -51,6 +51,7 @@ export async function updateSettings(ctx: Ctx, patch: Partial<Omit<Settings, "ai
     }
   }
   await setSetting(ctx, "settings", next);
+  await audit(ctx, "settings.update", "settings", null, { ...rest, ai: ai ? { ...ai, apiKey: ai.apiKey === undefined ? undefined : ai.apiKey ? "set" : "removed" } : undefined });
   return getSettings(ctx);
 }
 export async function aiCredentials(ctx: Ctx, env = process.env) {
@@ -65,6 +66,7 @@ export type BudgetLine = { categoryId: string; categoryName: string; limitMinor:
 export async function setBudget(ctx: Ctx, currency: Currency, input: { month: string; categoryId: string; limitMinor: number | null }) {
   if (!/^(\*|\d{4}-(0[1-9]|1[0-2]))$/.test(input.month)) fail("invalid_args", "Month must be YYYY-MM or * for every month.");
   await requireCategory(ctx, input.categoryId, "expense");
+  await audit(ctx, "budget.set", "budget", `${input.month}:${input.categoryId}`, { limitMinor: input.limitMinor });
   if (input.limitMinor === null || input.limitMinor <= 0) {
     await ctx.db.query("DELETE FROM tally_budgets WHERE owner_id=$1 AND currency=$2 AND month=$3 AND category_id=$4", [ctx.owner, currency, input.month, input.categoryId]);
     return { removed: true };

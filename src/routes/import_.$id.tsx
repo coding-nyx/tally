@@ -63,7 +63,11 @@ function ImportReviewPage() {
           {!committed && tab === "duplicate" && counts.duplicate ? <Button size="sm" variant="ghost" onClick={() => decide.mutate({ currency, importId: id, decisions: visible.map((r) => ({ id: r.id, status: "new" })) })}>Treat all as new</Button> : null}
           {!committed && tab === "matched" && counts.matched ? <Button size="sm" variant="ghost" onClick={() => decide.mutate({ currency, importId: id, decisions: visible.map((r) => ({ id: r.id, status: "new", matchEventId: null })) })}>Post all as new instead</Button> : null}
         </div>
-        <div className="overflow-x-auto">
+        <ul className="md:hidden divide-y divide-line">
+          {visible.map((r) => <RowCard key={r.id} row={r} matched={d.matched?.[r.matchEventId]} liability={liability} cats={cats} accts={accts} currency={currency} committed={committed} onChange={(patch: Record<string, unknown>, learn?: boolean) => setRow(r, patch, learn)} />)}
+          {!visible.length ? <li className="py-6 text-center text-sm text-muted">Nothing in this group.</li> : null}
+        </ul>
+        <div className="hidden md:block overflow-x-auto">
           <table className="table min-w-[52rem]">
             <thead><tr><th>Date</th><th>Description</th><th className="text-right">Amount</th><th>Treat as</th><th>Category / account</th><th>Payee</th><th></th></tr></thead>
             <tbody>
@@ -106,6 +110,33 @@ function RowEditor({ row, matched, liability, cats, accts, currency, committed, 
       <td>{r.status === "new" && !committed ? <Input value={r.payeeName ?? ""} placeholder="Payee" onChange={(e) => { r.payeeName = e.target.value; }} onBlur={(e) => e.target.value !== (row.payeeName ?? "") && onChange({ payeeName: e.target.value || null }, true)} className="min-w-32" /> : <span className="text-sm">{r.payeeName ?? ""}</span>}</td>
       <td className="whitespace-nowrap">{r.status === "new" && !committed && (r.categoryId || r.counterAccountId) ? <Button size="sm" variant="ghost" title="Apply this category and payee to every row from the same merchant" aria-label="Apply to similar rows" onClick={() => onSimilar({ categoryId: r.categoryId, payeeName: r.payeeName, kind: r.kind, counterAccountId: r.counterAccountId })}><Copy className="size-3.5" /></Button> : null}{r.status === "error" && !committed ? <Button size="sm" variant="ghost" onClick={() => onChange({ status: "excluded" })}>Skip</Button> : null}</td>
     </tr>
+  );
+}
+function RowCard({ row, matched, liability, cats, accts, currency, committed, onChange }: any) {
+  const r = row;
+  const inflow = r.movementMinor !== null && (liability ? -r.movementMinor : r.movementMinor) > 0;
+  const kindOptions = liability ? (inflow ? [["card_payment", "Card payment"], ["refund", "Refund"]] : [["expense", "Expense"]]) : inflow ? [["income", "Income"], ["transfer", "Transfer in"], ["loan_borrowing", "Loan disbursal"]] : [["expense", "Expense"], ["transfer", "Transfer out"], ["card_payment", "Card payment"], ["loan_payment", "Loan EMI"]];
+  const needsCounter = ["transfer", "card_payment", "loan_payment", "loan_borrowing"].includes(r.kind);
+  const catKind = r.kind === "income" ? "income" : "expense";
+  const counterOptions = accts.filter((a: any) => (r.kind === "card_payment" ? a.type === "credit_card" : r.kind === "loan_payment" || r.kind === "loan_borrowing" ? a.type === "loan" : a.type !== "credit_card" && a.type !== "loan"));
+  const muted = r.status === "duplicate" || r.status === "excluded";
+  return (
+    <li className={`py-3 flex flex-col gap-2 ${muted ? "opacity-60" : ""}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0"><p className="text-sm font-medium break-words">{r.description}</p><p className="text-xs text-muted">{fmtDate(r.date, true)}{r.reference ? ` · ref ${r.reference}` : ""}</p>{r.error ? <p className="text-xs text-expense">{r.error}</p> : null}{r.status === "matched" && matched ? <p className="text-xs text-muted">↔ {fmtDate(matched.date)} {matched.payee?.name || matched.note} · {formatMoney(matched.amountMinor, currency)}</p> : null}{r.status === "duplicate" ? <p className="text-xs text-muted">Already in the ledger</p> : null}</div>
+        <Money minor={r.movementMinor === null ? null : liability ? -r.movementMinor : r.movementMinor} currency={currency} sign className="shrink-0 text-sm font-semibold" />
+      </div>
+      {committed ? <Pill tone={r.status === "posted" ? "income" : "neutral"} className="self-start">{STATUS_LABEL[r.status]}</Pill> : (
+        <div className="grid grid-cols-2 gap-2">
+          <Select value={r.status === "new" ? `kind:${r.kind ?? "expense"}` : r.status} onChange={(e) => { const v = e.target.value; if (v.startsWith("kind:")) onChange({ status: "new", kind: v.slice(5), matchEventId: null }); else onChange({ status: v }); }} className="!min-h-9 text-sm">
+            <optgroup label="Record as new">{kindOptions.map(([k, label]) => <option key={k} value={`kind:${k}`}>{label}</option>)}</optgroup>
+            <optgroup label="Don't record">{r.matchEventId ? <option value="matched">Link to existing</option> : null}<option value="duplicate">Already recorded</option><option value="excluded">Skip</option></optgroup>
+          </Select>
+          {r.status === "new" ? (needsCounter ? <Select value={r.counterAccountId ?? ""} onChange={(e) => onChange({ counterAccountId: e.target.value || null }, true)} className="!min-h-9 text-sm"><option value="">Account…</option>{counterOptions.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select> : <Select value={r.categoryId ?? ""} onChange={(e) => onChange({ categoryId: e.target.value }, true)} className="!min-h-9 text-sm">{cats.filter((c: any) => c.kind === catKind).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select>) : <span />}
+          {r.status === "new" ? <Input defaultValue={r.payeeName ?? ""} placeholder="Payee" onBlur={(e) => e.target.value !== (r.payeeName ?? "") && onChange({ payeeName: e.target.value || null }, true)} className="col-span-2 !min-h-9 text-sm" /> : null}
+        </div>
+      )}
+    </li>
   );
 }
 function MappingPanel({ importId, data, accounts, onSaved }: { importId: string; data: any; accounts: AccountView[]; onSaved: () => void }) {

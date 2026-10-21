@@ -51,6 +51,7 @@ export async function updateHolding(ctx: Ctx, currency: Currency, id: string, pa
     [ctx.owner, currency, id, patch.name?.trim() || null, patch.identifier !== undefined, patch.identifier ?? null, patch.type ?? null, patch.archived ?? null, patch.maturityDate !== undefined, patch.maturityDate ?? null, patch.expectedRateBps !== undefined, patch.expectedRateBps ?? null],
   );
   const accountId = r.rows[0].account_id;
+  await audit(ctx, "holding.update", "holding", id, patch);
   return (await listHoldings(ctx, currency, { accountId, includeArchived: true })).find((h) => h.id === id)!;
 }
 export async function recordValuation(ctx: Ctx, currency: Currency, input: { holdingId: string; date: string; units?: number | null; costMinor: number; valueMinor: number; note?: string }) {
@@ -68,9 +69,12 @@ export async function recordValuation(ctx: Ctx, currency: Currency, input: { hol
 export async function deleteValuation(ctx: Ctx, currency: Currency, id: string) {
   const r = await ctx.db.query("DELETE FROM tally_valuations WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id]);
   if (!r.rowCount) notFound("Valuation");
+  await audit(ctx, "valuation.delete", "valuation", id);
   return { deleted: true };
 }
 export async function listValuations(ctx: Ctx, currency: Currency, holdingId: string, limit = 100) {
+  const h = await ctx.db.query("SELECT 1 FROM tally_holdings WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, holdingId]);
+  if (!h.rows[0]) notFound("Holding");
   const r = await ctx.db.query("SELECT * FROM tally_valuations WHERE owner_id=$1 AND currency=$2 AND holding_id=$3 ORDER BY date DESC, created_at DESC LIMIT $4", [ctx.owner, currency, holdingId, limit]);
   return r.rows.map(rowToValuation);
 }

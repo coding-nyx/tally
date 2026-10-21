@@ -60,6 +60,7 @@ export async function recordCardBill(ctx: Ctx, currency: Currency, input: { acco
 export async function deleteCardBill(ctx: Ctx, currency: Currency, id: string) {
   const r = await ctx.db.query("DELETE FROM tally_card_bills WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id]);
   if (!r.rowCount) notFound("Card bill");
+  await audit(ctx, "card.bill.delete", "card_bill", id);
   return { deleted: true };
 }
 export async function cardStatus(ctx: Ctx, currency: Currency, account: AccountView, asOf = todayISO()): Promise<CardStatus> {

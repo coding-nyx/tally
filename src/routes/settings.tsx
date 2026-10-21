@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 import { Trash2, Plus, Wand2 } from "lucide-react";
 import { useOp, useAction, apiBase } from "@/lib/api";
@@ -166,8 +166,9 @@ function Assistant() {
   );
 }
 function Connect() {
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
-  const base = `${origin}${import.meta.env.BASE_URL}`.replace(/\/+$/, "");
+  const [origin, setOrigin] = useState("");
+  useEffect(() => { setOrigin(window.location.origin); }, []);
+  const base = `${origin || "https://<host>"}${import.meta.env.BASE_URL}`.replace(/\/+$/, "");
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <Panel title="MCP server" subtitle="Streamable HTTP, served by this app. Works from any device on your tailnet.">

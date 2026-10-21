@@ -116,6 +116,7 @@ async function storedTable(ctx: Ctx, id: string): Promise<{ headers: string[]; r
 export async function previewTable(ctx: Ctx, currency: Currency, id: string, limit = 15) {
   await importRow(ctx, currency, id);
   const t = await storedTable(ctx, id);
+  if (!t.headers.length) fail("not_available", "The raw table for this import was not retained (imports migrated from v2 keep only their rows).", 404);
   return { headers: t.headers, rows: t.rows.slice(0, limit), total: t.rows.length };
 }
 /** Re-parses rows from the stored table with the current mapping and recomputes duplicate/match/category suggestions. */
@@ -167,6 +168,7 @@ async function analyseRows(ctx: Ctx, currency: Currency, account: AccountDoc, dr
       )
     : { rows: [] as any[] };
   const candidates = existing.rows.map((r) => ({ id: r.id as string, date: r.date as string, note: (r.note ?? "") as string, kind: r.kind as string, fingerprint: r.source_fingerprint as string | null, payee: r.payee as string | null, effect: (liability ? -1 : 1) * num(r.net), others: (r.others ?? []) as string[] }));
+  const excludedBefore = new Set<string>((await ctx.db.query("SELECT r.fingerprint FROM tally_import_rows r JOIN tally_imports i ON i.owner_id=r.owner_id AND i.currency=r.currency AND i.id=r.import_id WHERE r.owner_id=$1 AND r.currency=$2 AND i.account_id=$3 AND i.status='committed' AND r.status='excluded' AND r.fingerprint IS NOT NULL", [ctx.owner, currency, account.id])).rows.map((x) => x.fingerprint as string));
   const byFingerprint = new Map<string, typeof candidates>();
   for (const c of candidates) if (c.fingerprint) byFingerprint.set(c.fingerprint, [...(byFingerprint.get(c.fingerprint) ?? []), c]);
   const claimed = new Set<string>();
@@ -180,6 +182,7 @@ async function analyseRows(ctx: Ctx, currency: Currency, account: AccountDoc, dr
     base.fingerprint = fp;
     const repeat = seenInFile.get(fp) ?? 0;
     seenInFile.set(fp, repeat + 1);
+    if (excludedBefore.has(fp) && repeat === 0) return { ...base, status: "excluded" };
     const exact = (byFingerprint.get(fp) ?? []).find((c) => !claimed.has(c.id));
     if (exact) {
       claimed.add(exact.id);
@@ -284,6 +287,7 @@ export async function updateImport(ctx: Ctx, currency: Currency, id: string, pat
     [ctx.owner, currency, id, patch.mapping ? JSON.stringify(patch.mapping) : null, patch.accountId ?? null, patch.periodFrom !== undefined, patch.periodFrom ?? null, patch.periodTo !== undefined, patch.periodTo ?? null, patch.openingMinor !== undefined, patch.openingMinor ?? null, patch.closingMinor !== undefined, patch.closingMinor ?? null, patch.bill !== undefined, patch.bill ? JSON.stringify(patch.bill) : null],
   );
   if (patch.mapping || patch.accountId) await rebuildRows(ctx, currency, id);
+  await audit(ctx, "import.update", "import", id, { mapping: !!patch.mapping, accountId: patch.accountId ?? null });
   return getImport(ctx, currency, id);
 }
 export type RowDecision = { id: string; status?: "new" | "excluded" | "duplicate" | "matched"; categoryId?: string | null; payeeName?: string | null; kind?: string | null; counterAccountId?: string | null; matchEventId?: string | null; learn?: boolean; date?: string; movementMinor?: number; description?: string };
@@ -310,6 +314,7 @@ export async function decideRows(ctx: Ctx, currency: Currency, id: string, decis
     updated += 1;
     if (d.learn && (d.categoryId || d.payeeName || d.counterAccountId)) await learnFromDecision(ctx, currency, d.description ?? row.description, { categoryId: d.categoryId ?? null, payeeName: d.payeeName ?? null, transferAccountId: d.counterAccountId ?? null });
   }
+  await audit(ctx, "import.decide", "import", id, { updated });
   return { updated };
 }
 /** Applies one decision to every row that shares the merchant key with the given row (bulk "do the same for all"). */
@@ -387,6 +392,7 @@ export async function cancelImport(ctx: Ctx, currency: Currency, id: string) {
   await ctx.db.query("DELETE FROM tally_import_rows WHERE owner_id=$1 AND currency=$2 AND import_id=$3", [ctx.owner, currency, id]);
   await ctx.db.query("UPDATE tally_imports SET status='cancelled' WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id]);
   await ctx.db.query("DELETE FROM tally_settings WHERE owner_id=$1 AND key=$2", [ctx.owner, `import_table:${id}`]);
+  await audit(ctx, "import.cancel", "import", id);
   return { cancelled: true };
 }
 export { todayISO };

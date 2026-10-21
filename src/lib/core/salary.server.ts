@@ -51,6 +51,9 @@ export async function updatePaySlip(ctx: Ctx, currency: Currency, id: string, pa
   const gross = patch.grossMinor ?? (patch.components ? sumValues(components) : cur.grossMinor);
   const net = patch.netMinor ?? (patch.components || patch.deductions ? gross - sumValues(deductions) : cur.netMinor);
   if (patch.payDate && !isISODate(patch.payDate)) fail("invalid_date", "Pay date must be YYYY-MM-DD.");
+  if (gross < 0 || net < 0) fail("invalid_amount", "Gross and net pay must be zero or more.");
+  if (Object.keys(deductions).length && gross - sumValues(deductions) !== net) fail("invalid_amount", "Gross minus deductions must equal net pay.");
+  await audit(ctx, "payslip.update", "payslip", id, patch);
   await ctx.db.query("UPDATE tally_pay_slips SET employer=$4, pay_date=$5, period_month=$6, gross_minor=$7, net_minor=$8, components=$9, deductions=$10, tds_minor=$11, notes=$12 WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id, patch.employer ?? cur.employer, patch.payDate ?? cur.payDate, patch.periodMonth ?? cur.periodMonth, gross, net, JSON.stringify(components), JSON.stringify(deductions), patch.tdsMinor ?? num(deductions.tds ?? cur.tdsMinor), patch.notes ?? cur.notes]);
   const after = await ctx.db.query("SELECT * FROM tally_pay_slips WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id]);
   return toView(after.rows[0]);
@@ -58,6 +61,7 @@ export async function updatePaySlip(ctx: Ctx, currency: Currency, id: string, pa
 export async function deletePaySlip(ctx: Ctx, currency: Currency, id: string) {
   const r = await ctx.db.query("DELETE FROM tally_pay_slips WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id]);
   if (!r.rowCount) notFound("Pay slip");
+  await audit(ctx, "payslip.delete", "payslip", id);
   return { deleted: true };
 }
 export type TaxYear = { fy: string; regime: Regime; declarations: Record<string, number>; otherIncomeMinor: number; advanceTaxMinor: number; notes: string };
@@ -70,6 +74,7 @@ export async function setTaxYear(ctx: Ctx, input: Partial<TaxYear> & { fy: strin
   if (!/^\d{4}-\d{2}$/.test(input.fy)) fail("invalid_args", "Financial year must look like 2025-26.");
   const cur = await getTaxYear(ctx, input.fy);
   const next = { ...cur, ...input };
+  await audit(ctx, "tax.year", "tax_year", input.fy, { regime: next.regime });
   await ctx.db.query("INSERT INTO tally_tax_years(owner_id,fy,regime,declarations,other_income_minor,advance_tax_minor,notes,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()) ON CONFLICT(owner_id,fy) DO UPDATE SET regime=excluded.regime,declarations=excluded.declarations,other_income_minor=excluded.other_income_minor,advance_tax_minor=excluded.advance_tax_minor,notes=excluded.notes,updated_at=now()", [ctx.owner, input.fy, next.regime, JSON.stringify(next.declarations), next.otherIncomeMinor, next.advanceTaxMinor, next.notes]);
   return next;
 }

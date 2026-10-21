@@ -337,9 +337,14 @@ export type TransactionPatch = { note?: string; payee?: string | null; categoryI
 export async function updateTransaction(ctx: Ctx, currency: Currency, id: string, patch: TransactionPatch, opts: { learn?: boolean } = {}) {
   const current = await getTransaction(ctx, currency, id);
   if (current.reversed || current.kind === "reversal") fail("invalid_args", "Reversed entries cannot be edited.");
-  const structural = patch.date !== undefined || patch.amountMinor !== undefined || patch.accountId !== undefined || patch.counterAccountId !== undefined || (patch.splits !== undefined && ["loan_payment", "opening", "opening_correction"].includes(current.kind));
+  const structural = patch.date !== undefined || patch.amountMinor !== undefined || patch.accountId !== undefined || patch.counterAccountId !== undefined || patch.splits !== undefined;
   if (structural) {
     if (["opening", "opening_correction"].includes(current.kind)) fail("invalid_args", "Change the opening balance from the account page instead.");
+    if (patch.splits !== undefined) {
+      if (!["expense", "income"].includes(current.kind)) fail("invalid_args", "Only income and expense entries can be split.");
+      const total = sumMinor(patch.splits.map((s) => s.amountMinor));
+      if (total !== (patch.amountMinor ?? current.amountMinor)) fail("invalid_amount", "Split amounts must add up to the entry total.");
+    }
     const rebuilt = rebuildInput(current, patch);
     const reversal = await reverseTransaction(ctx, currency, id, "Edited");
     const created = await createTransaction(ctx, currency, rebuilt, { source: current.source, fingerprint: current.fingerprint, importRowId: current.importRowId });
@@ -353,17 +358,7 @@ export async function updateTransaction(ctx: Ctx, currency: Currency, id: string
     await ctx.db.query("UPDATE tally_journal_events SET payee_id=$4, updated_at=now() WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id, payee?.id ?? null]);
   }
   const role = current.kind === "income" ? "income" : "expense";
-  if (patch.splits !== undefined) {
-    if (!["expense", "income", "refund"].includes(current.kind)) fail("invalid_args", "Only income and expense entries can be split.");
-    const total = sumMinor(patch.splits.map((s) => s.amountMinor));
-    if (total !== current.amountMinor) fail("invalid_amount", "Split amounts must add up to the entry total.");
-    for (const s of patch.splits) { checkMinor(s.amountMinor); await requireCategory(ctx, s.categoryId, role); }
-    const side = current.kind === "income" || current.kind === "refund" ? "credit" : "debit";
-    await ctx.db.query("DELETE FROM tally_journal_postings WHERE owner_id=$1 AND currency=$2 AND event_id=$3 AND role IN ('income','expense')", [ctx.owner, currency, id]);
-    const max = await ctx.db.query("SELECT coalesce(max(ordinal),-1) AS m FROM tally_journal_postings WHERE owner_id=$1 AND currency=$2 AND event_id=$3", [ctx.owner, currency, id]);
-    let ordinal = Number(max.rows[0].m) + 1;
-    for (const s of patch.splits) await ctx.db.query("INSERT INTO tally_journal_postings(owner_id,currency,event_id,ordinal,role,category_id,component,side,amount_minor) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", [ctx.owner, currency, id, ordinal++, role, s.categoryId, s.component ?? null, side, s.amountMinor]);
-  } else if (patch.categoryId !== undefined) {
+  if (patch.categoryId !== undefined) {
     if (!["expense", "income", "refund", "loan_payment"].includes(current.kind)) fail("invalid_args", "This entry has no category.");
     await requireCategory(ctx, patch.categoryId, role);
     await ctx.db.query("UPDATE tally_journal_postings SET category_id=$4 WHERE owner_id=$1 AND currency=$2 AND event_id=$3 AND role=$5 AND (component IS NULL OR $6)", [ctx.owner, currency, id, patch.categoryId, role, current.kind !== "loan_payment"]);
@@ -387,7 +382,7 @@ function rebuildInput(current: TransactionView, patch: TransactionPatch): NewTra
   switch (current.kind) {
     case "expense":
     case "income":
-      return splits && splits.length > 1 && patch.amountMinor === undefined
+      return splits && splits.length > 1 && (patch.splits !== undefined || patch.amountMinor === undefined)
         ? { kind: current.kind, accountId, splits, date, note, payee } as NewTransaction
         : { kind: current.kind, accountId, amountMinor, categoryId: patch.categoryId ?? splits?.[0]?.categoryId ?? categoryId, date, note, payee } as NewTransaction;
     case "refund":
@@ -431,7 +426,8 @@ export async function listTransactions(ctx: Ctx, currency: Currency, f: Transact
   if (f.maxMinor !== undefined) where.push(add(`${amountExpr}<=?`, f.maxMinor));
   const limit = Math.min(Math.max(f.limit ?? 50, 1), 500);
   const offset = Math.max(f.offset ?? 0, 0);
-  const countSql = `SELECT count(*) AS n, coalesce(sum(CASE WHEN e.event_kind='income' THEN ${amountExpr} ELSE 0 END),0) AS income, coalesce(sum(CASE WHEN e.event_kind IN ('expense') THEN ${amountExpr} WHEN e.event_kind='refund' THEN -${amountExpr} ELSE 0 END),0) AS expense FROM tally_journal_events e WHERE ${where.join(" AND ")}`;
+  const live = "e.event_kind<>'reversal' AND NOT EXISTS (SELECT 1 FROM tally_journal_events r WHERE r.owner_id=e.owner_id AND r.currency=e.currency AND r.related_event_id=e.id AND r.event_kind='reversal')";
+  const countSql = `SELECT count(*) AS n, coalesce(sum(CASE WHEN e.event_kind='income' AND ${live} THEN ${amountExpr} ELSE 0 END),0) AS income, coalesce(sum(CASE WHEN e.event_kind='expense' AND ${live} THEN ${amountExpr} WHEN e.event_kind='refund' AND ${live} THEN -${amountExpr} ELSE 0 END),0) AS expense FROM tally_journal_events e WHERE ${where.join(" AND ")}`;
   const totals = await ctx.db.query(countSql, params);
   const idsSql = `SELECT e.id FROM tally_journal_events e WHERE ${where.join(" AND ")} ORDER BY e.effective_date DESC, e.created_at DESC, e.id LIMIT ${limit} OFFSET ${offset}`;
   const ids = (await ctx.db.query(idsSql, params)).rows.map((r) => r.id as string);

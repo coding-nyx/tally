@@ -58,7 +58,7 @@ function HomePage() {
         <Panel title="Net worth over time" subtitle="Month-end balances, investments at latest valuation">
           <NetWorthChart data={o.series} currency={currency} />
         </Panel>
-        <Panel title={fmtMonth(month, "long")} subtitle={ms.savingsRatePct !== null ? `${ms.savingsRatePct}% of income kept` : "No income recorded"}>
+        <Panel title={fmtMonth(month, "long")} subtitle={ms.savingsRatePct === null ? "No income recorded" : ms.savingsRatePct < 0 ? `Spent ${formatMoney(ms.expenseMinor - ms.incomeMinor, currency, { compact: true })} more than earned` : `${ms.savingsRatePct}% of income kept`}>
           <div className="grid grid-cols-3 gap-2 mb-4 min-w-0">
             <div><p className="text-xs text-muted">Income</p><p className="font-display text-base sm:text-xl font-semibold tabular-nums text-income truncate">{formatMoney(ms.incomeMinor, currency, { compact: true })}</p><p className="text-xs text-faint">prev {formatMoney(ms.previous.incomeMinor, currency, { compact: true })}</p></div>
             <div><p className="text-xs text-muted">Spent</p><p className="font-display text-base sm:text-xl font-semibold tabular-nums text-expense truncate">{formatMoney(ms.expenseMinor, currency, { compact: true })}</p><p className="text-xs text-faint">prev {formatMoney(ms.previous.expenseMinor, currency, { compact: true })}</p></div>

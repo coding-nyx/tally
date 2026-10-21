@@ -120,7 +120,7 @@ export async function updatePayee(ctx: Ctx, currency: Currency, id: string, patc
        default_account_id=CASE WHEN $8::boolean THEN $9 ELSE default_account_id END WHERE owner_id=$1 AND currency=$2 AND id=$3`,
     [ctx.owner, currency, id, name || null, name ? normalizePayee(name) : null, patch.defaultCategoryId !== undefined, patch.defaultCategoryId ?? null, patch.defaultAccountId !== undefined, patch.defaultAccountId ?? null],
   );
-  if (name) await ctx.db.query("UPDATE tally_journal_events SET note=note WHERE false"); // no-op placeholder keeps statement list stable
+  await audit(ctx, "payee.update", "payee", id, patch);
   const r = await ctx.db.query("SELECT * FROM tally_payees WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id]);
   return rowToPayee(r.rows[0]);
 }
@@ -148,6 +148,7 @@ export async function createRule(ctx: Ctx, currency: Currency, input: { pattern:
     return rowToRule(r.rows[0]);
   }
   const id = randomUUID();
+  await audit(ctx, "rule.create", "rule", id, { pattern, source: input.source ?? "manual" });
   await ctx.db.query("INSERT INTO tally_rules(owner_id,currency,id,pattern,match_kind,category_id,payee_name,account_id,transfer_account_id,priority,source) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", [ctx.owner, currency, id, pattern, input.matchKind ?? "contains", input.categoryId ?? null, input.payeeName?.trim() || null, input.accountId ?? null, input.transferAccountId ?? null, input.priority ?? (input.source === "learned" ? 200 : 100), input.source ?? "manual"]);
   const r = await ctx.db.query("SELECT * FROM tally_rules WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id]);
   return rowToRule(r.rows[0]);
@@ -155,6 +156,7 @@ export async function createRule(ctx: Ctx, currency: Currency, input: { pattern:
 export async function deleteRule(ctx: Ctx, currency: Currency, id: string) {
   const r = await ctx.db.query("DELETE FROM tally_rules WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id]);
   if (!r.rowCount) notFound("Rule");
+  await audit(ctx, "rule.delete", "rule", id);
   return { deleted: true };
 }
 /** Remember "this description belongs to this category/payee" after a user decision. */

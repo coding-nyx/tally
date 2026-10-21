@@ -28,11 +28,13 @@ export async function updateRecurring(ctx: Ctx, currency: Currency, id: string, 
   if (!r.rows[0]) notFound("Recurring entry");
   if (patch.nextDate && !isISODate(patch.nextDate)) fail("invalid_date", "Next date must be YYYY-MM-DD.");
   await ctx.db.query("UPDATE tally_recurring SET name=coalesce($4,name), template=coalesce($5,template), frequency=coalesce($6,frequency), next_date=coalesce($7,next_date), active=coalesce($8,active) WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id, patch.name ?? null, patch.template ? JSON.stringify(patch.template) : null, patch.frequency ?? null, patch.nextDate ?? null, patch.active ?? null]);
+  await audit(ctx, "recurring.update", "recurring", id, { ...patch, template: patch.template ? "changed" : undefined });
   return (await listRecurring(ctx, currency, true)).find((x) => x.id === id)!;
 }
 export async function deleteRecurring(ctx: Ctx, currency: Currency, id: string) {
   const r = await ctx.db.query("DELETE FROM tally_recurring WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id]);
   if (!r.rowCount) notFound("Recurring entry");
+  await audit(ctx, "recurring.delete", "recurring", id);
   return { deleted: true };
 }
 /** Posts the next occurrence (optionally overriding date/amount) and schedules the following one. */
@@ -42,6 +44,7 @@ export async function postRecurring(ctx: Ctx, currency: Currency, id: string, ov
   const next = advance(rec.nextDate, rec.frequency);
   if (overrides.skip) {
     await ctx.db.query("UPDATE tally_recurring SET next_date=$4 WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id, next]);
+    await audit(ctx, "recurring.skip", "recurring", id, { nextDate: next });
     return { skipped: true, nextDate: next, transaction: null };
   }
   const date = overrides.date ?? rec.nextDate;
@@ -52,6 +55,7 @@ export async function postRecurring(ctx: Ctx, currency: Currency, id: string, ov
   }
   const tx = await createTransaction(ctx, currency, template as NewTransaction, { source: "recurring" });
   await ctx.db.query("UPDATE tally_recurring SET next_date=$4, last_posted=$5 WHERE owner_id=$1 AND currency=$2 AND id=$3", [ctx.owner, currency, id, next, date]);
+  await audit(ctx, "recurring.post", "recurring", id, { date, transactionId: tx.id, nextDate: next });
   return { skipped: false, nextDate: next, transaction: tx };
 }
 export { todayISO };
