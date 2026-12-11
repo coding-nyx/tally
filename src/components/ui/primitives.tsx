@@ -26,8 +26,8 @@ Select.displayName = "Select";
 
 export function Field({ label, hint, error, children, className }: { label: string; hint?: string; error?: string | null; children: ReactNode; className?: string }) {
   return (
-    <label className={cn("flex flex-col gap-1 min-w-0", className)}>
-      <span className="text-xs font-medium uppercase tracking-wide text-muted">{label}</span>
+    <label className={cn("flex flex-col gap-1.5 min-w-0", className)}>
+      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">{label}</span>
       {children}
       {error ? <span className="text-xs text-expense">{error}</span> : hint ? <span className="text-xs text-faint">{hint}</span> : null}
     </label>
@@ -37,36 +37,53 @@ export function Money({ minor, currency, className, sign, compact, tone }: { min
   const t = tone === "none" ? "" : minor && minor < 0 ? "text-expense" : sign && minor && minor > 0 ? "text-income" : "";
   return <span className={cn("tabular-nums", t, className)}>{formatMoney(minor, currency, { sign, compact })}</span>;
 }
-export function Panel({ title, action, children, className, subtitle }: { title?: ReactNode; subtitle?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
+export function PageHeader({ title, subtitle, actions, back, className }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; back?: ReactNode; className?: string }) {
   return (
-    <section className={cn("panel", className)}>
+    <div className={cn("flex flex-col gap-2 pb-1", className)}>
+      {back}
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-display text-3xl font-semibold tracking-tight leading-tight text-ink">{title}</h1>
+          {subtitle ? <p className="mt-1 text-sm text-muted max-w-2xl">{subtitle}</p> : null}
+        </div>
+        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      </header>
+    </div>
+  );
+}
+export function Panel({ title, action, children, className, subtitle, compact }: { title?: ReactNode; subtitle?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; compact?: boolean }) {
+  return (
+    <section className={cn("panel", compact && "!p-4", className)}>
       {title || action ? (
-        <header className="mb-3 flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            {title ? <h2 className="font-display text-lg font-semibold leading-tight">{title}</h2> : null}
-            {subtitle ? <p className="text-sm text-muted">{subtitle}</p> : null}
+        <header className="mb-3.5 flex flex-wrap items-start justify-between gap-2.5 sm:gap-3">
+          <div className="min-w-0 flex-1">
+            {title ? <h2 className="font-display text-lg font-semibold tracking-tight leading-tight">{title}</h2> : null}
+            {subtitle ? <p className="mt-0.5 text-xs text-muted">{subtitle}</p> : null}
           </div>
-          {action}
+          {action ? <div className="max-w-full shrink-0">{action}</div> : null}
         </header>
       ) : null}
       {children}
     </section>
   );
 }
-export function Stat({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "income" | "expense" | "neutral" }) {
+export function Stat({ label, value, sub, tone, icon, badge }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "income" | "expense" | "neutral"; icon?: ReactNode; badge?: ReactNode }) {
   return (
-    <div className="rounded-xl border border-line bg-surface px-4 py-3 min-w-0">
-      <p className="text-xs font-medium uppercase tracking-wide text-muted">{label}</p>
-      <p className={cn("font-display text-2xl font-semibold tabular-nums leading-tight mt-1 truncate", tone === "income" && "text-income", tone === "expense" && "text-expense")}>{value}</p>
+    <div className="rounded-xl border border-line bg-surface px-3.5 sm:px-4 py-3.5 shadow-[var(--shadow-panel)] min-w-0 flex flex-col justify-between">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">{label}</p>
+        {badge ?? (icon ? <span className="text-faint shrink-0">{icon}</span> : null)}
+      </div>
+      <p className={cn("font-display text-xl sm:text-2xl font-semibold tabular-nums tracking-tight leading-tight mt-1.5 break-words", tone === "income" && "text-income", tone === "expense" && "text-expense")}>{value}</p>
       {sub ? <p className="text-xs text-faint mt-1">{sub}</p> : null}
     </div>
   );
 }
 export function Empty({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
   return (
-    <div className="rounded-xl border border-dashed border-line-strong px-6 py-10 text-center">
-      <p className="font-medium">{title}</p>
-      {hint ? <p className="mt-1 text-sm text-muted">{hint}</p> : null}
+    <div className="rounded-2xl border border-dashed border-line-strong bg-surface/60 px-6 py-12 text-center">
+      <p className="font-display text-lg font-semibold">{title}</p>
+      {hint ? <p className="mt-1 text-sm text-muted max-w-md mx-auto">{hint}</p> : null}
       {action ? <div className="mt-4 flex justify-center">{action}</div> : null}
     </div>
   );
@@ -76,7 +93,7 @@ export function Spinner({ label = "Loading…" }: { label?: string }) {
 }
 export function ErrorNote({ error }: { error: { message: string } | null | undefined }) {
   if (!error) return null;
-  return <p role="alert" className="rounded-lg border border-expense/30 bg-expense/5 px-3 py-2 text-sm text-expense">{error.message}</p>;
+  return <p role="alert" className="rounded-lg border border-expense/30 bg-expense/5 px-3.5 py-2.5 text-sm text-expense">{error.message}</p>;
 }
 export function Sheet({ open, onOpenChange, title, description, children, wide }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: string; children: ReactNode; wide?: boolean }) {
   return (
@@ -84,9 +101,9 @@ export function Sheet({ open, onOpenChange, title, description, children, wide }
       <Dialog.Portal>
         <Dialog.Overlay className="overlay" />
         <Dialog.Content className={cn("dialog", wide && "dialog-wide")} aria-describedby={description ? undefined : undefined}>
-          <div className="flex items-start justify-between gap-3 mb-4">
+          <div className="flex items-start justify-between gap-3 mb-4 pb-3 border-b border-line">
             <div>
-              <Dialog.Title className="font-display text-xl font-semibold">{title}</Dialog.Title>
+              <Dialog.Title className="font-display text-xl font-semibold tracking-tight">{title}</Dialog.Title>
               {description ? <Dialog.Description className="text-sm text-muted mt-0.5">{description}</Dialog.Description> : <Dialog.Description className="sr-only">{title}</Dialog.Description>}
             </div>
             <Dialog.Close asChild><Button variant="ghost" size="icon" aria-label="Close"><X className="size-4" /></Button></Dialog.Close>
@@ -98,7 +115,21 @@ export function Sheet({ open, onOpenChange, title, description, children, wide }
   );
 }
 export function Pill({ children, tone = "neutral", className }: { children: ReactNode; tone?: "neutral" | "income" | "expense" | "accent" | "warn"; className?: string }) {
-  return <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", tone === "neutral" && "bg-track text-muted", tone === "income" && "bg-income/10 text-income", tone === "expense" && "bg-expense/10 text-expense", tone === "accent" && "bg-accent/10 text-accent", tone === "warn" && "bg-amber-500/15 text-amber-700 dark:text-amber-300", className)}>{children}</span>;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium leading-tight",
+        tone === "neutral" && "bg-track text-muted",
+        tone === "income" && "bg-income/12 text-income",
+        tone === "expense" && "bg-expense/12 text-expense",
+        tone === "accent" && "bg-accent-soft text-accent",
+        tone === "warn" && "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
 }
 export function Segmented<T extends string>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: Array<{ value: T; label: ReactNode }>; className?: string }) {
   return (
@@ -110,4 +141,40 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
 export function Progress({ value, max, tone }: { value: number; max: number; tone?: "accent" | "expense" | "income" | "warn" }) {
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
   return <div className="track" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><div className={cn("track-fill", tone === "expense" && "bg-expense", tone === "income" && "bg-income", tone === "warn" && "bg-amber-500")} style={{ width: `${pct}%` }} /></div>;
+}
+export function Switch({
+  checked,
+  onCheckedChange,
+  disabled,
+  label,
+  className,
+}: {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onCheckedChange(!checked)}
+      className={cn(
+        "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50 disabled:cursor-not-allowed",
+        checked ? "border-accent bg-accent" : "border-line-strong bg-track",
+        className,
+      )}
+    >
+      <span
+        className={cn(
+          "pointer-events-none block size-4.5 rounded-full bg-surface shadow-xs transition-transform",
+          checked ? "translate-x-5.5" : "translate-x-0.5",
+        )}
+      />
+    </button>
+  );
 }

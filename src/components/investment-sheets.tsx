@@ -8,19 +8,20 @@ import { HOLDING_LABEL } from "@/components/format";
 
 export function HoldingSheet({ open, onOpenChange, accountId }: { open: boolean; onOpenChange: (v: boolean) => void; accountId: string }) {
   const { currency } = usePrefs();
-  const [type, setType] = useState("mutual_fund"); const [name, setName] = useState(""); const [identifier, setId] = useState(""); const [units, setUnits] = useState(""); const [cost, setCost] = useState(""); const [value, setValue] = useState(""); const [date, setDate] = useState(todayISO()); const [maturity, setMaturity] = useState("");
+  const [type, setType] = useState("mutual_fund"); const [name, setName] = useState(""); const [identifier, setId] = useState(""); const [units, setUnits] = useState(""); const [cost, setCost] = useState(""); const [value, setValue] = useState(""); const [rate, setRate] = useState(""); const [date, setDate] = useState(todayISO()); const [maturity, setMaturity] = useState("");
   const act = useAction("create_holding", { success: "Holding added", onSuccess: () => onOpenChange(false) });
-  useEffect(() => { if (open) { setName(""); setId(""); setUnits(""); setCost(""); setValue(""); setDate(todayISO()); setMaturity(""); } }, [open]);
+  useEffect(() => { if (open) { setName(""); setId(""); setUnits(""); setCost(""); setValue(""); setRate(""); setDate(todayISO()); setMaturity(""); } }, [open]);
   const deposit = ["fixed_deposit", "recurring_deposit", "ppf", "epf", "nps", "bond"].includes(type);
   return <Sheet open={open} onOpenChange={onOpenChange} title="Add holding">
-    <form className="grid grid-cols-2 gap-3" onSubmit={(e) => { e.preventDefault(); act.mutate({ currency, accountId, type, name, identifier: identifier || undefined, maturityDate: maturity || undefined, initial: cost || value ? { date, units: units ? Number(units) : undefined, costMinor: parseMoneyInput(cost) ?? 0, valueMinor: parseMoneyInput(value) ?? parseMoneyInput(cost) ?? 0 } : undefined }); }}>
+    <form className="grid grid-cols-2 gap-3" onSubmit={(e) => { e.preventDefault(); const bps = rate.trim() ? Math.round(Number(rate) * 100) : undefined; act.mutate({ currency, accountId, type, name, identifier: identifier || undefined, maturityDate: maturity || undefined, expectedRateBps: Number.isFinite(bps) ? bps : undefined, initial: cost || value ? { date, units: units ? Number(units) : undefined, costMinor: parseMoneyInput(cost) ?? 0, valueMinor: parseMoneyInput(value) ?? parseMoneyInput(cost) ?? 0 } : undefined }); }}>
       <Field label="Type" className="col-span-2"><Select value={type} onChange={(e) => setType(e.target.value)}>{Object.entries(HOLDING_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
       <Field label="Name" className="col-span-2"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Parag Parikh Flexi Cap" required autoFocus /></Field>
       <Field label="Identifier" hint="ISIN, folio, FD number"><Input value={identifier} onChange={(e) => setId(e.target.value)} /></Field>
       {deposit ? <Field label="Maturity date"><Input type="date" value={maturity} onChange={(e) => setMaturity(e.target.value)} /></Field> : <Field label="Units / grams"><Input inputMode="decimal" value={units} onChange={(e) => setUnits(e.target.value)} /></Field>}
       <Field label="Amount invested"><Input inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} /></Field>
       <Field label="Current value" hint="Defaults to invested"><Input inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} /></Field>
-      <Field label="As of" className="col-span-2"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+      <Field label="Expected return % p.a." hint="Used for growth projection"><Input inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} placeholder="10.0" /></Field>
+      <Field label="As of"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
       <div className="col-span-2 flex justify-end gap-2"><Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button type="submit" variant="primary" loading={act.isPending}>Add</Button></div>
     </form>
   </Sheet>;

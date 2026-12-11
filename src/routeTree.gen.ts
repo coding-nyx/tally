@@ -14,8 +14,10 @@ import { Route as AccountsRouteImport } from './routes/accounts'
 import { Route as AssistantRouteImport } from './routes/assistant'
 import { Route as ImportRouteImport } from './routes/import'
 import { Route as InvestmentsRouteImport } from './routes/investments'
+import { Route as ReconcileRouteImport } from './routes/reconcile'
 import { Route as SalaryRouteImport } from './routes/salary'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as SubscriptionsRouteImport } from './routes/subscriptions'
 import { Route as TransactionsRouteImport } from './routes/transactions'
 import { Route as AccountsIdRouteImport } from './routes/accounts_.$id'
 import { Route as ApiMcpRouteImport } from './routes/api.mcp'
@@ -47,6 +49,11 @@ const InvestmentsRoute = InvestmentsRouteImport.update({
   path: '/investments',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ReconcileRoute = ReconcileRouteImport.update({
+  id: '/reconcile',
+  path: '/reconcile',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SalaryRoute = SalaryRouteImport.update({
   id: '/salary',
   path: '/salary',
@@ -55,6 +62,11 @@ const SalaryRoute = SalaryRouteImport.update({
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SubscriptionsRoute = SubscriptionsRouteImport.update({
+  id: '/subscriptions',
+  path: '/subscriptions',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TransactionsRoute = TransactionsRouteImport.update({
@@ -89,8 +101,10 @@ export interface FileRoutesByFullPath {
   '/assistant': typeof AssistantRoute
   '/import': typeof ImportRoute
   '/investments': typeof InvestmentsRoute
+  '/reconcile': typeof ReconcileRoute
   '/salary': typeof SalaryRoute
   '/settings': typeof SettingsRoute
+  '/subscriptions': typeof SubscriptionsRoute
   '/transactions': typeof TransactionsRoute
   '/accounts/$id': typeof AccountsIdRoute
   '/api/mcp': typeof ApiMcpRoute
@@ -103,8 +117,10 @@ export interface FileRoutesByTo {
   '/assistant': typeof AssistantRoute
   '/import': typeof ImportRoute
   '/investments': typeof InvestmentsRoute
+  '/reconcile': typeof ReconcileRoute
   '/salary': typeof SalaryRoute
   '/settings': typeof SettingsRoute
+  '/subscriptions': typeof SubscriptionsRoute
   '/transactions': typeof TransactionsRoute
   '/accounts/$id': typeof AccountsIdRoute
   '/api/mcp': typeof ApiMcpRoute
@@ -118,8 +134,10 @@ export interface FileRoutesById {
   '/assistant': typeof AssistantRoute
   '/import': typeof ImportRoute
   '/investments': typeof InvestmentsRoute
+  '/reconcile': typeof ReconcileRoute
   '/salary': typeof SalaryRoute
   '/settings': typeof SettingsRoute
+  '/subscriptions': typeof SubscriptionsRoute
   '/transactions': typeof TransactionsRoute
   '/accounts_/$id': typeof AccountsIdRoute
   '/api/mcp': typeof ApiMcpRoute
@@ -134,8 +152,10 @@ export interface FileRouteTypes {
     | '/assistant'
     | '/import'
     | '/investments'
+    | '/reconcile'
     | '/salary'
     | '/settings'
+    | '/subscriptions'
     | '/transactions'
     | '/accounts/$id'
     | '/api/mcp'
@@ -148,8 +168,10 @@ export interface FileRouteTypes {
     | '/assistant'
     | '/import'
     | '/investments'
+    | '/reconcile'
     | '/salary'
     | '/settings'
+    | '/subscriptions'
     | '/transactions'
     | '/accounts/$id'
     | '/api/mcp'
@@ -162,8 +184,10 @@ export interface FileRouteTypes {
     | '/assistant'
     | '/import'
     | '/investments'
+    | '/reconcile'
     | '/salary'
     | '/settings'
+    | '/subscriptions'
     | '/transactions'
     | '/accounts_/$id'
     | '/api/mcp'
@@ -177,8 +201,10 @@ export interface RootRouteChildren {
   AssistantRoute: typeof AssistantRoute
   ImportRoute: typeof ImportRoute
   InvestmentsRoute: typeof InvestmentsRoute
+  ReconcileRoute: typeof ReconcileRoute
   SalaryRoute: typeof SalaryRoute
   SettingsRoute: typeof SettingsRoute
+  SubscriptionsRoute: typeof SubscriptionsRoute
   TransactionsRoute: typeof TransactionsRoute
   AccountsIdRoute: typeof AccountsIdRoute
   ApiMcpRoute: typeof ApiMcpRoute
@@ -223,6 +249,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InvestmentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/reconcile': {
+      id: '/reconcile'
+      path: '/reconcile'
+      fullPath: '/reconcile'
+      preLoaderRoute: typeof ReconcileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/salary': {
       id: '/salary'
       path: '/salary'
@@ -235,6 +268,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/subscriptions': {
+      id: '/subscriptions'
+      path: '/subscriptions'
+      fullPath: '/subscriptions'
+      preLoaderRoute: typeof SubscriptionsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/transactions': {
@@ -281,8 +321,10 @@ const rootRouteChildren: RootRouteChildren = {
   AssistantRoute: AssistantRoute,
   ImportRoute: ImportRoute,
   InvestmentsRoute: InvestmentsRoute,
+  ReconcileRoute: ReconcileRoute,
   SalaryRoute: SalaryRoute,
   SettingsRoute: SettingsRoute,
+  SubscriptionsRoute: SubscriptionsRoute,
   TransactionsRoute: TransactionsRoute,
   AccountsIdRoute: AccountsIdRoute,
   ApiMcpRoute: ApiMcpRoute,

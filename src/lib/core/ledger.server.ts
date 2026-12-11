@@ -5,7 +5,7 @@ import { fail, notFound } from "./errors.ts";
 import { MAX_MINOR, sumMinor, type Currency } from "./money.ts";
 import { isISODate, todayISO } from "./dates.ts";
 import { requireCategory, upsertPayee, categoryMap } from "./categories.server.ts";
-import { INTEREST_EXPENSE, FEES_EXPENSE, UNCATEGORISED_EXPENSE, OTHER_INCOME, REFUND_INCOME } from "./defaults.ts";
+import { INTEREST_EXPENSE, FEES_EXPENSE, UNCATEGORISED_EXPENSE, OTHER_INCOME, UNCATEGORISED_CATEGORY_IDS, REFUND_INCOME } from "./defaults.ts";
 
 export type AccountType = "bank" | "cash" | "credit_card" | "loan" | "investment";
 export type AccountDoc = {
@@ -20,6 +20,7 @@ export type TransactionView = {
   id: string; date: string; kind: string; note: string; currency: Currency;
   payee: { id: string; name: string } | null;
   amountMinor: number;
+  loanAccountId: string | null;
   accountId: string | null; accountName: string | null; accountType: AccountType | null;
   counterAccountId: string | null; counterAccountName: string | null; counterAccountType: AccountType | null;
   categoryId: string | null; categoryName: string | null;
@@ -209,17 +210,53 @@ export async function setOpeningBalance(ctx: Ctx, currency: Currency, accountId:
   return getAccount(ctx, currency, accountId);
 }
 
+/** Posts a balanced non-P&L balance reconciliation adjustment against opening_equity. */
+export async function postReconciliationAdjustment(
+  ctx: Ctx,
+  currency: Currency,
+  accountId: string,
+  date: string,
+  deltaMinor: number,
+  note = "Balance reconciliation adjustment",
+) {
+  const doc = await requireAccount(ctx, currency, accountId);
+  const when = checkDate(date);
+  if (!Number.isSafeInteger(deltaMinor) || deltaMinor === 0 || Math.abs(deltaMinor) > MAX_MINOR) {
+    fail("invalid_amount", "Reconciliation adjustment must be a non-zero whole number of minor units.");
+  }
+  const liability = isLiability(doc.type);
+  const side = deltaMinor > 0 !== liability ? "debit" : "credit";
+  const amountMinor = Math.abs(deltaMinor);
+  const id = await insertEvent(
+    ctx,
+    currency,
+    { kind: "reconciliation", date: when, note: note.trim() || "Balance reconciliation adjustment", source: "reconciliation" },
+    [
+      { accountId, side, amountMinor },
+      { role: "opening_equity", side: side === "debit" ? "credit" : "debit", amountMinor },
+    ],
+  );
+  await audit(ctx, "account.reconciliation", "event", id, { accountId, date: when, deltaMinor });
+  return getTransaction(ctx, currency, id);
+}
+
 // ---------- journal primitives ----------
 type PostingInput = { accountId?: string; role?: "income" | "expense" | "opening_equity"; categoryId?: string; component?: "interest" | "fee"; side: "debit" | "credit"; amountMinor: number };
-type EventMeta = { kind: string; date: string; note: string; source: string; payeeId?: string | null; fingerprint?: string | null; importRowId?: string | null; relatedEventId?: string };
+type EventMeta = { kind: string; date: string; note: string; source: string; payeeId?: string | null; fingerprint?: string | null; importRowId?: string | null; relatedEventId?: string; loanAccountId?: string };
+/** Serialize loan balance/term changes against confirmed EMI allocation checks. */
+export async function lockLoanAccounts(ctx: Ctx, currency: Currency, ids: string[]) {
+  if (!ids.length) return;
+  await ctx.db.query("SELECT id FROM tally_financial_accounts WHERE owner_id=$1 AND currency=$2 AND account_type='loan' AND id=ANY($3::uuid[]) ORDER BY id FOR UPDATE", [ctx.owner, currency, ids]);
+}
 async function insertEvent(ctx: Ctx, currency: Currency, meta: EventMeta, postings: PostingInput[]) {
+  await lockLoanAccounts(ctx, currency, postings.flatMap((p) => p.accountId ? [p.accountId] : []));
   if (postings.length < 2 || postings.length > 100) fail("invalid_postings", "A journal needs between 2 and 100 postings.");
   const balance = sumMinor(postings.map((p) => (p.side === "debit" ? p.amountMinor : -p.amountMinor)));
   if (balance !== 0) fail("unbalanced", "Debits and credits do not balance.");
   for (const p of postings) checkMinor(p.amountMinor, "Posting amount");
   const id = randomUUID();
   const now = Date.now();
-  const document = { id, currency, kind: meta.kind, date: meta.date, note: meta.note.slice(0, 500), createdAt: now, actorId: ctx.actor, ...(meta.relatedEventId ? { relatedEventId: meta.relatedEventId } : {}) };
+  const document = { id, currency, kind: meta.kind, date: meta.date, note: meta.note.slice(0, 500), createdAt: now, actorId: ctx.actor, ...(meta.relatedEventId ? { relatedEventId: meta.relatedEventId } : {}), ...(meta.loanAccountId ? { loanAccountId: meta.loanAccountId } : {}) };
   await ctx.db.query(
     `INSERT INTO tally_journal_events(owner_id,currency,id,effective_date,event_kind,related_event_id,document,note,payee_id,source,source_fingerprint,import_row_id)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
@@ -243,7 +280,7 @@ export type NewTransaction =
   | { kind: "transfer"; fromAccountId: string; toAccountId: string; amountMinor: number; date: string; note?: string; payee?: string }
   | { kind: "card_payment"; fromAccountId: string; toAccountId: string; amountMinor: number; date: string; note?: string; payee?: string }
   | { kind: "loan_borrowing"; loanAccountId: string; toAccountId: string; amountMinor: number; date: string; note?: string; payee?: string }
-  | { kind: "loan_payment"; fromAccountId: string; loanAccountId: string; principalMinor: number; interestMinor?: number; feeMinor?: number; interestCategoryId?: string; feeCategoryId?: string; date: string; note?: string; payee?: string }
+  | { kind: "loan_payment"; fromAccountId: string; loanAccountId: string; principalMinor?: number; interestMinor?: number; feeMinor?: number; emiMinor?: number; confirmedPrincipalMinor?: number; confirmedInterestMinor?: number; interestCategoryId?: string; feeCategoryId?: string; date: string; note?: string; payee?: string }
   | { kind: "refund"; accountId: string; amountMinor: number; categoryId?: string; date: string; note?: string; payee?: string };
 export type TransactionOptions = { source?: string; fingerprint?: string | null; importRowId?: string | null; learn?: boolean };
 
@@ -295,9 +332,27 @@ export async function createTransaction(ctx: Ctx, currency: Currency, input: New
   } else if (input.kind === "loan_payment") {
     await requireAccount(ctx, currency, input.fromAccountId, ["bank", "cash"]);
     await requireAccount(ctx, currency, input.loanAccountId, ["loan"]);
-    const principal = checkMinor(input.principalMinor ?? 0, "Principal", true);
-    const interest = checkMinor(input.interestMinor ?? 0, "Interest", true);
     const fee = checkMinor(input.feeMinor ?? 0, "Fee", true);
+    let principal: number;
+    let interest: number;
+    if (input.emiMinor !== undefined) {
+      if (ctx.actor === "ai" || ctx.actor.startsWith("mcp:")) fail("confirmation_required", "Estimated loan allocations require manual human confirmation; record explicit statement amounts instead.");
+      await lockLoanAccounts(ctx, currency, [input.loanAccountId]);
+      if (input.principalMinor !== undefined || input.interestMinor !== undefined) fail("invalid_args", "Pass either an EMI total or explicit principal/interest, not both.");
+      const total = checkMinor(input.emiMinor, "EMI amount");
+      if (fee > total) fail("invalid_amount", "Fees cannot exceed the total EMI.");
+      const confirmedPrincipal = checkMinor(input.confirmedPrincipalMinor, "Reviewed principal", true);
+      const confirmedInterest = checkMinor(input.confirmedInterestMinor, "Reviewed interest", true);
+      if (confirmedPrincipal + confirmedInterest + fee !== total) fail("invalid_amount", "Reviewed principal, interest and fee must add up to the EMI total.");
+      const { computeLoanSplit } = await import("./loans.server.ts");
+      const split = await computeLoanSplit(ctx, currency, input.loanAccountId, total, date, fee);
+      if (split.principalMinor !== confirmedPrincipal || split.interestMinor !== confirmedInterest) fail("allocation_changed", "The loan balance or terms changed after review. Refresh the allocation and confirm the updated amounts.", 409, split);
+      principal = split.principalMinor;
+      interest = split.interestMinor;
+    } else {
+      principal = checkMinor(input.principalMinor ?? 0, "Principal", true);
+      interest = checkMinor(input.interestMinor ?? 0, "Interest", true);
+    }
     if (principal + interest + fee === 0) fail("invalid_amount", "Enter at least one of principal, interest or fee.");
     if (principal) postings.push({ accountId: input.loanAccountId, side: "debit", amountMinor: principal });
     if (interest) { const c = await requireCategory(ctx, input.interestCategoryId ?? INTEREST_EXPENSE, "expense"); postings.push({ role: "expense", categoryId: c.id, component: "interest", side: "debit", amountMinor: interest }); }
@@ -312,7 +367,7 @@ export async function createTransaction(ctx: Ctx, currency: Currency, input: New
     payeeHint = { categoryId: category.id, accountId: input.accountId };
   } else fail("invalid_args", "Unsupported transaction kind.");
   const payee = input.payee?.trim() ? await upsertPayee(ctx, currency, input.payee, { ...payeeHint, date }) : null;
-  const id = await insertEvent(ctx, currency, { kind, date, note, source: opts.source ?? "manual", payeeId: payee?.id ?? null, fingerprint: opts.fingerprint ?? null, importRowId: opts.importRowId ?? null }, postings);
+  const id = await insertEvent(ctx, currency, { kind, date, note, source: opts.source ?? "manual", payeeId: payee?.id ?? null, fingerprint: opts.fingerprint ?? null, importRowId: opts.importRowId ?? null, ...(input.kind === "loan_payment" ? { loanAccountId: input.loanAccountId } : {}) }, postings);
   await audit(ctx, "transaction.create", "event", id, { kind, date, source: opts.source ?? "manual" });
   return getTransaction(ctx, currency, id);
 }
@@ -323,7 +378,7 @@ export async function reverseTransaction(ctx: Ctx, currency: Currency, eventId: 
   if (event.reversed) fail("already_reversed", "This transaction is already reversed.", 409);
   const when = date ? checkDate(date) : event.date;
   if (when < event.date) fail("invalid_date", "A reversal cannot be dated before the original entry.");
-  const id = await insertEvent(ctx, currency, { kind: "reversal", date: when, note: note || `Reversal of ${event.note || event.kind}`, source: "manual", relatedEventId: event.id, payeeId: event.payee?.id ?? null }, event.postings.map((p) => ({ accountId: p.accountId ?? undefined, role: (p.role as any) ?? undefined, categoryId: p.categoryId ?? undefined, component: (p.component as any) ?? undefined, side: p.side === "debit" ? "credit" : "debit", amountMinor: p.amountMinor })));
+  const id = await insertEvent(ctx, currency, { kind: "reversal", date: when, note: note || `Reversal of ${event.note || event.kind}`, source: "manual", relatedEventId: event.id, payeeId: event.payee?.id ?? null, ...(event.loanAccountId ? { loanAccountId: event.loanAccountId } : {}) }, event.postings.map((p) => ({ accountId: p.accountId ?? undefined, role: (p.role as any) ?? undefined, categoryId: p.categoryId ?? undefined, component: (p.component as any) ?? undefined, side: p.side === "debit" ? "credit" : "debit", amountMinor: p.amountMinor })));
   if (event.kind === "opening") {
     const doc = await requireAccount(ctx, currency, event.accountId!, undefined, true);
     delete doc.opening;
@@ -332,22 +387,37 @@ export async function reverseTransaction(ctx: Ctx, currency: Currency, eventId: 
   await audit(ctx, "transaction.reverse", "event", eventId, { reversalId: id });
   return getTransaction(ctx, currency, id);
 }
-export type TransactionPatch = { note?: string; payee?: string | null; categoryId?: string; splits?: SplitInput[]; date?: string; amountMinor?: number; accountId?: string; counterAccountId?: string };
+export type TransactionPatch = { note?: string; payee?: string | null; categoryId?: string; splits?: SplitInput[]; date?: string; amountMinor?: number; principalMinor?: number; interestMinor?: number; feeMinor?: number; emiMinor?: number; confirmedPrincipalMinor?: number; confirmedInterestMinor?: number; accountId?: string; counterAccountId?: string };
 /** Note, payee and category change in place. Amount, date or account changes reverse the original and re-post. */
 export async function updateTransaction(ctx: Ctx, currency: Currency, id: string, patch: TransactionPatch, opts: { learn?: boolean } = {}) {
   const current = await getTransaction(ctx, currency, id);
   if (current.reversed || current.kind === "reversal") fail("invalid_args", "Reversed entries cannot be edited.");
-  const structural = patch.date !== undefined || patch.amountMinor !== undefined || patch.accountId !== undefined || patch.counterAccountId !== undefined || patch.splits !== undefined;
+  if (patch.emiMinor !== undefined && (patch.principalMinor !== undefined || patch.interestMinor !== undefined)) fail("invalid_args", "Pass either an EMI total or explicit principal/interest, not both.");
+  if (patch.emiMinor !== undefined && (patch.confirmedPrincipalMinor === undefined || patch.confirmedInterestMinor === undefined)) fail("confirmation_required", "Provide the exact reviewed principal and interest allocation.");
+  const structural =
+    patch.date !== undefined ||
+    patch.amountMinor !== undefined ||
+    patch.principalMinor !== undefined ||
+    patch.interestMinor !== undefined ||
+    patch.feeMinor !== undefined ||
+    patch.emiMinor !== undefined ||
+    patch.accountId !== undefined ||
+    patch.counterAccountId !== undefined ||
+    patch.splits !== undefined;
   if (structural) {
-    if (["opening", "opening_correction"].includes(current.kind)) fail("invalid_args", "Change the opening balance from the account page instead.");
+    if (["opening", "opening_correction", "reconciliation"].includes(current.kind)) fail("invalid_args", "Reverse and re-reconcile or change the opening balance from the account page instead.");
     if (patch.splits !== undefined) {
       if (!["expense", "income"].includes(current.kind)) fail("invalid_args", "Only income and expense entries can be split.");
       const total = sumMinor(patch.splits.map((s) => s.amountMinor));
       if (total !== (patch.amountMinor ?? current.amountMinor)) fail("invalid_amount", "Split amounts must add up to the entry total.");
     }
-    const rebuilt = rebuildInput(current, patch);
+    const lockIds = [current.loanAccountId, patch.counterAccountId].filter((x): x is string => !!x);
+    if (lockIds.length) await lockLoanAccounts(ctx, currency, lockIds);
+    const latest = await getTransaction(ctx, currency, id);
+    if (latest.reversed || latest.kind === "reversal") fail("already_reversed", "This transaction is already reversed.", 409);
+    const rebuilt = rebuildInput(latest, patch);
     const reversal = await reverseTransaction(ctx, currency, id, "Edited");
-    const created = await createTransaction(ctx, currency, rebuilt, { source: current.source, fingerprint: current.fingerprint, importRowId: current.importRowId });
+    const created = await createTransaction(ctx, currency, rebuilt, { source: latest.source, fingerprint: latest.fingerprint, importRowId: latest.importRowId });
     await ctx.db.query("UPDATE tally_import_rows SET event_id=$3 WHERE owner_id=$1 AND currency=$2 AND event_id=$4", [ctx.owner, currency, created.id, id]);
     await audit(ctx, "transaction.edit", "event", id, { reversalId: reversal.id, replacementId: created.id });
     return created;
@@ -396,6 +466,24 @@ function rebuildInput(current: TransactionView, patch: TransactionPatch): NewTra
       const principal = current.splits.find((s) => s.component === "principal")?.amountMinor ?? 0;
       const interest = current.splits.find((s) => s.component === "interest");
       const fee = current.splits.find((s) => s.component === "fee");
+      if (patch.emiMinor !== undefined && patch.principalMinor === undefined && patch.interestMinor === undefined) {
+        return { kind: "loan_payment", fromAccountId: accountId, loanAccountId: counter!, emiMinor: patch.emiMinor, confirmedPrincipalMinor: patch.confirmedPrincipalMinor, confirmedInterestMinor: patch.confirmedInterestMinor, feeMinor: patch.feeMinor ?? 0, interestCategoryId: interest?.categoryId, feeCategoryId: fee?.categoryId, date, note, payee };
+      }
+      if (patch.principalMinor !== undefined || patch.interestMinor !== undefined || patch.feeMinor !== undefined) {
+        return {
+          kind: "loan_payment",
+          fromAccountId: accountId,
+          loanAccountId: counter!,
+          principalMinor: patch.principalMinor ?? principal,
+          interestMinor: patch.interestMinor ?? interest?.amountMinor,
+          feeMinor: patch.feeMinor ?? fee?.amountMinor,
+          interestCategoryId: interest?.categoryId,
+          feeCategoryId: fee?.categoryId,
+          date,
+          note,
+          payee,
+        };
+      }
       const scaled = patch.amountMinor !== undefined && patch.amountMinor !== current.amountMinor ? patch.amountMinor - (interest?.amountMinor ?? 0) - (fee?.amountMinor ?? 0) : principal;
       if (scaled < 0) fail("invalid_amount", "The new amount is smaller than the interest and fee parts.");
       return { kind: "loan_payment", fromAccountId: accountId, loanAccountId: counter!, principalMinor: scaled, interestMinor: interest?.amountMinor, feeMinor: fee?.amountMinor, interestCategoryId: interest?.categoryId, feeCategoryId: fee?.categoryId, date, note, payee };
@@ -406,15 +494,27 @@ function rebuildInput(current: TransactionView, patch: TransactionPatch): NewTra
 }
 
 // ---------- reading ----------
+const LIVE_EVENT_SQL = "e.event_kind<>'reversal' AND NOT EXISTS (SELECT 1 FROM tally_journal_events r WHERE r.owner_id=e.owner_id AND r.currency=e.currency AND r.related_event_id=e.id AND r.event_kind='reversal')";
+const UNCATEGORISED_POSTING_SQL = (param: string) =>
+  `EXISTS (SELECT 1 FROM tally_journal_postings p WHERE p.owner_id=e.owner_id AND p.currency=e.currency AND p.event_id=e.id AND p.category_id = ANY(${param}::text[]))`;
+
+export async function countUncategorised(ctx: Ctx, currency: Currency): Promise<number> {
+  const r = await ctx.db.query(
+    `SELECT count(*) AS n FROM tally_journal_events e WHERE e.owner_id=$1 AND e.currency=$2 AND ${LIVE_EVENT_SQL} AND ${UNCATEGORISED_POSTING_SQL("$3")}`,
+    [ctx.owner, currency, [...UNCATEGORISED_CATEGORY_IDS]],
+  );
+  return num(r.rows[0].n);
+}
+
 export type TransactionFilter = { accountId?: string; categoryId?: string; kind?: string; from?: string; to?: string; q?: string; payeeId?: string; minMinor?: number; maxMinor?: number; includeReversed?: boolean; uncategorised?: boolean; source?: string; limit?: number; offset?: number };
 export async function listTransactions(ctx: Ctx, currency: Currency, f: TransactionFilter = {}) {
   const where: string[] = ["e.owner_id=$1", "e.currency=$2"];
   const params: unknown[] = [ctx.owner, currency];
   const add = (sql: string, value: unknown) => { params.push(value); return sql.replace("?", `$${params.length}`); };
-  if (!f.includeReversed) where.push("e.event_kind<>'reversal'", "NOT EXISTS (SELECT 1 FROM tally_journal_events r WHERE r.owner_id=e.owner_id AND r.currency=e.currency AND r.related_event_id=e.id AND r.event_kind='reversal')");
-  if (f.accountId) where.push(add("EXISTS (SELECT 1 FROM tally_journal_postings p WHERE p.owner_id=e.owner_id AND p.currency=e.currency AND p.event_id=e.id AND p.financial_account_id=?)", f.accountId));
+  if (!f.includeReversed) where.push(LIVE_EVENT_SQL);
+  if (f.accountId) where.push(add("(EXISTS (SELECT 1 FROM tally_journal_postings p WHERE p.owner_id=e.owner_id AND p.currency=e.currency AND p.event_id=e.id AND p.financial_account_id=?) OR e.document->>'loanAccountId'=$" + (params.length + 1) + "::text)", f.accountId));
   if (f.categoryId) where.push(add("EXISTS (SELECT 1 FROM tally_journal_postings p WHERE p.owner_id=e.owner_id AND p.currency=e.currency AND p.event_id=e.id AND p.category_id=?)", f.categoryId));
-  if (f.uncategorised) where.push(`EXISTS (SELECT 1 FROM tally_journal_postings p WHERE p.owner_id=e.owner_id AND p.currency=e.currency AND p.event_id=e.id AND p.category_id IN ('${UNCATEGORISED_EXPENSE}','${OTHER_INCOME}','expense:Personal'))`);
+  if (f.uncategorised) where.push(add(UNCATEGORISED_POSTING_SQL("?"), [...UNCATEGORISED_CATEGORY_IDS]));
   if (f.kind) where.push(add("e.event_kind=?", f.kind));
   if (f.source) where.push(add("e.source=?", f.source));
   if (f.from) where.push(add("e.effective_date>=?", f.from));
@@ -426,8 +526,7 @@ export async function listTransactions(ctx: Ctx, currency: Currency, f: Transact
   if (f.maxMinor !== undefined) where.push(add(`${amountExpr}<=?`, f.maxMinor));
   const limit = Math.min(Math.max(f.limit ?? 50, 1), 500);
   const offset = Math.max(f.offset ?? 0, 0);
-  const live = "e.event_kind<>'reversal' AND NOT EXISTS (SELECT 1 FROM tally_journal_events r WHERE r.owner_id=e.owner_id AND r.currency=e.currency AND r.related_event_id=e.id AND r.event_kind='reversal')";
-  const countSql = `SELECT count(*) AS n, coalesce(sum(CASE WHEN e.event_kind='income' AND ${live} THEN ${amountExpr} ELSE 0 END),0) AS income, coalesce(sum(CASE WHEN e.event_kind='expense' AND ${live} THEN ${amountExpr} WHEN e.event_kind='refund' AND ${live} THEN -${amountExpr} ELSE 0 END),0) AS expense FROM tally_journal_events e WHERE ${where.join(" AND ")}`;
+  const countSql = `SELECT count(*) AS n, coalesce(sum(CASE WHEN e.event_kind='income' AND ${LIVE_EVENT_SQL} THEN ${amountExpr} ELSE 0 END),0) AS income, coalesce(sum(CASE WHEN e.event_kind='expense' AND ${LIVE_EVENT_SQL} THEN ${amountExpr} WHEN e.event_kind='refund' AND ${LIVE_EVENT_SQL} THEN -${amountExpr} ELSE 0 END),0) AS expense FROM tally_journal_events e WHERE ${where.join(" AND ")}`;
   const totals = await ctx.db.query(countSql, params);
   const idsSql = `SELECT e.id FROM tally_journal_events e WHERE ${where.join(" AND ")} ORDER BY e.effective_date DESC, e.created_at DESC, e.id LIMIT ${limit} OFFSET ${offset}`;
   const ids = (await ctx.db.query(idsSql, params)).rows.map((r) => r.id as string);
@@ -441,7 +540,7 @@ export async function getTransaction(ctx: Ctx, currency: Currency, id: string) {
 export async function loadEvents(ctx: Ctx, currency: Currency, ids: string[]): Promise<TransactionView[]> {
   if (!ids.length) return [];
   const events = await ctx.db.query(
-    `SELECT e.id, e.effective_date::text AS date, e.event_kind AS kind, e.note, e.payee_id, e.source, e.source_fingerprint, e.import_row_id, e.related_event_id, e.created_at,
+    `SELECT e.id, e.effective_date::text AS date, e.event_kind AS kind, e.note, e.payee_id, e.source, e.source_fingerprint, e.import_row_id, e.related_event_id, e.created_at, e.document->>'loanAccountId' AS loan_account_id,
        py.name AS payee_name,
        (SELECT r.id FROM tally_journal_events r WHERE r.owner_id=e.owner_id AND r.currency=e.currency AND r.related_event_id=e.id AND r.event_kind='reversal' LIMIT 1) AS reversed_by
      FROM tally_journal_events e LEFT JOIN tally_payees py ON py.owner_id=e.owner_id AND py.currency=e.currency AND py.id=e.payee_id
@@ -483,15 +582,24 @@ export async function loadEvents(ctx: Ctx, currency: Currency, ids: string[]): P
         primary = effects.find((x) => x.doc && !isLiability(x.doc.type)) ?? effects[0];
         counter = effects.find((x) => x !== primary);
       }
+      const associatedLoan = e.loan_account_id ? docs.get(e.loan_account_id as string) : undefined;
+      if (kind === "reversal" && associatedLoan) {
+        primary = effects.find((x) => x.doc?.type !== "loan") ?? effects[0];
+        counter = effects.find((x) => x.doc?.type === "loan");
+      }
+      if (associatedLoan && (!counter || counter.doc?.type !== "loan")) {
+        counter = { accountId: associatedLoan.id, role: null, categoryId: null, component: null, side: kind === "reversal" ? "credit" : "debit", amountMinor: 0, effect: 0, doc: associatedLoan };
+      }
       let amount: number;
       if (rolePostings.length && kind !== "loan_payment") amount = sumMinor(rolePostings.map((p) => p.amountMinor));
       else amount = primary ? Math.abs(primary.effect) : sumMinor(ps.filter((p) => p.side === "debit").map((p) => p.amountMinor));
       const splits: Split[] = rolePostings.map((p) => ({ categoryId: p.categoryId!, categoryName: cats.get(p.categoryId!)?.name, amountMinor: p.amountMinor, ...(p.component ? { component: p.component as any } : {}) }));
-      if (kind === "loan_payment" && counter) splits.unshift({ categoryId: "", categoryName: "Principal", amountMinor: Math.abs(counter.effect), component: "principal" });
+      const principalPosting = effects.find((x) => x.doc?.type === "loan" && (!e.loan_account_id || x.accountId === e.loan_account_id));
+      if (kind === "loan_payment" && principalPosting?.amountMinor) splits.unshift({ categoryId: "", categoryName: "Principal", amountMinor: principalPosting.amountMinor, component: "principal" });
       return {
         id: e.id, date: e.date, kind, note: e.note ?? "", currency,
         payee: e.payee_id ? { id: e.payee_id, name: e.payee_name } : null,
-        amountMinor: amount,
+        amountMinor: amount, loanAccountId: (e.loan_account_id as string | null) ?? (kind === "loan_payment" && counter?.doc?.type === "loan" ? counter.accountId : null),
         accountId: primary?.accountId ?? null, accountName: primary?.doc?.name ?? null, accountType: primary?.doc?.type ?? null,
         counterAccountId: counter?.accountId ?? null, counterAccountName: counter?.doc?.name ?? null, counterAccountType: counter?.doc?.type ?? null,
         categoryId: rolePostings[0]?.categoryId ?? null, categoryName: rolePostings[0]?.categoryId ? (cats.get(rolePostings[0].categoryId)?.name ?? null) : null,

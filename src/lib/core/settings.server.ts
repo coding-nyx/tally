@@ -4,12 +4,17 @@ import { fail } from "./errors.ts";
 import type { Currency } from "./money.ts";
 import { requireCategory } from "./categories.server.ts";
 
+export type NetWorthSettings = {
+  includeLoans: boolean;
+  includeCreditCards: boolean;
+};
 export type Settings = {
   defaultCurrency: Currency;
   savingsGoal: Partial<Record<Currency, { name: string; targetMinor: number }>>;
   ai: { provider: "deepseek" | "openai-compatible"; baseUrl: string; model: string; hasKey: boolean; shareNotes: boolean };
   monthStartDay: number;
   theme: "system" | "light" | "dark";
+  netWorth: NetWorthSettings;
 };
 const DEFAULTS: Omit<Settings, "ai"> & { ai: Omit<Settings["ai"], "hasKey"> } = {
   defaultCurrency: "INR",
@@ -17,6 +22,7 @@ const DEFAULTS: Omit<Settings, "ai"> & { ai: Omit<Settings["ai"], "hasKey"> } = 
   ai: { provider: "deepseek", baseUrl: "https://api.deepseek.com", model: "deepseek-chat", shareNotes: true },
   monthStartDay: 1,
   theme: "system",
+  netWorth: { includeLoans: false, includeCreditCards: true },
 };
 export async function getSetting<T>(ctx: Ctx, key: string): Promise<T | null> {
   const r = await ctx.db.query("SELECT value FROM tally_settings WHERE owner_id=$1 AND key=$2", [ctx.owner, key]);
@@ -32,12 +38,16 @@ export async function getSettings(ctx: Ctx, env = process.env): Promise<Settings
     ...DEFAULTS, ...stored,
     ai: { ...DEFAULTS.ai, ...(stored.ai ?? {}), hasKey: !!aiKey },
     savingsGoal: stored.savingsGoal ?? {},
+    netWorth: { ...DEFAULTS.netWorth, ...(stored.netWorth ?? {}) },
   };
 }
-export async function updateSettings(ctx: Ctx, patch: Partial<Omit<Settings, "ai">> & { ai?: Partial<Omit<Settings["ai"], "hasKey">> & { apiKey?: string | null } }) {
+export async function updateSettings(ctx: Ctx, patch: Partial<Omit<Settings, "ai" | "netWorth">> & { ai?: Partial<Omit<Settings["ai"], "hasKey">> & { apiKey?: string | null }; netWorth?: Partial<NetWorthSettings> }) {
   const current = (await getSetting<Partial<Settings>>(ctx, "settings")) ?? {};
-  const { ai, ...rest } = patch;
+  const { ai, netWorth, ...rest } = patch;
   const next: any = { ...current, ...rest };
+  if (netWorth) {
+    next.netWorth = { ...DEFAULTS.netWorth, ...(current.netWorth ?? {}), ...netWorth };
+  }
   if (ai) {
     const { apiKey, ...aiRest } = ai;
     if (aiRest.baseUrl !== undefined) {
@@ -51,7 +61,7 @@ export async function updateSettings(ctx: Ctx, patch: Partial<Omit<Settings, "ai
     }
   }
   await setSetting(ctx, "settings", next);
-  await audit(ctx, "settings.update", "settings", null, { ...rest, ai: ai ? { ...ai, apiKey: ai.apiKey === undefined ? undefined : ai.apiKey ? "set" : "removed" } : undefined });
+  await audit(ctx, "settings.update", "settings", null, { ...rest, ...(netWorth ? { netWorth: next.netWorth } : {}), ai: ai ? { ...ai, apiKey: ai.apiKey === undefined ? undefined : ai.apiKey ? "set" : "removed" } : undefined });
   return getSettings(ctx);
 }
 export async function aiCredentials(ctx: Ctx, env = process.env) {

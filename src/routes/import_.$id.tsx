@@ -3,7 +3,8 @@ import { useMemo, useState } from "react";
 import { ArrowLeft, Check, Copy, Wand2 } from "lucide-react";
 import { useOp, useAction, call } from "@/lib/api";
 import { usePrefs } from "@/lib/prefs";
-import { Panel, Button, Field, Input, Select, Spinner, ErrorNote, Pill, Money, Stat, Segmented } from "@/components/ui/primitives";
+import { Panel, Button, Field, Input, Select, Spinner, ErrorNote, Pill, Money, Stat, Segmented, PageHeader } from "@/components/ui/primitives";
+import { TransactionSheet } from "@/components/transaction-sheet";
 import { fmtDate } from "@/components/format";
 import { formatMoney, parseMoneyInput, minorToInput } from "@/lib/core/money";
 import type { Category } from "@/lib/core/categories.server";
@@ -23,6 +24,7 @@ function ImportReviewPage() {
   const accounts = useOp<AccountView[]>("list_accounts", { currency });
   const [tab, setTab] = useState<Tab>("all");
   const [mappingOpen, setMappingOpen] = useState(false);
+  const [recordTx, setRecordTx] = useState<any>(null);
   const decide = useAction("decide_import_rows", { invalidate: true });
   const similar = useAction("decide_similar_rows", { invalidate: true, success: "Applied to similar rows" });
   const update = useAction("update_import", { invalidate: true, success: "Import updated" });
@@ -39,15 +41,27 @@ function ImportReviewPage() {
   const counts = d.summary;
   const committed = d.status !== "draft";
   const bill = d.bill ?? null;
+  const nonLoanMatched = visible.filter((r) => d.accountType !== "loan" && r.reviewReason !== "loan_payment" && r.kind !== "loan_payment");
+  const nonLoanDuplicates = visible.filter((r) => r.status === "duplicate" && d.accountType !== "loan" && r.reviewReason !== "loan_payment" && r.kind !== "loan_payment");
+  const openLoanPaymentSheet = (r: any) =>
+    setRecordTx({
+      kind: "loan_payment",
+      accountId: !liability ? d.accountId : undefined,
+      counterAccountId: r.counterAccountId ?? (d.accountType === "loan" ? d.accountId : undefined),
+      date: r.date ?? undefined,
+      amountMinor: r.movementMinor !== null ? Math.abs(r.movementMinor) : undefined,
+      note: r.description,
+    });
   return (
-    <div className="flex flex-col gap-4">
-      <Link to="/import" className="inline-flex items-center gap-1 text-sm text-muted hover:underline"><ArrowLeft className="size-4" /> Imports</Link>
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 className="font-display text-3xl font-semibold">{d.fileName ?? "Pasted rows"}</h1><p className="text-sm text-muted">{d.profile ? `${d.profile} · ` : ""}{d.accountName} · {d.rowCount} rows{d.periodFrom ? ` · ${fmtDate(d.periodFrom, true)} – ${fmtDate(d.periodTo, true)}` : ""}</p></div>
-        {!committed ? <div className="flex gap-2"><Button variant="ghost" onClick={() => setMappingOpen((v) => !v)}>Columns & period</Button><Button variant="primary" loading={commit.isPending} disabled={counts.error > 0 || (counts.new + counts.matched) === 0} onClick={() => commit.mutate({ currency, importId: id })}><Check className="size-4" /> Post {counts.new} new{counts.matched ? ` · link ${counts.matched}` : ""}</Button></div> : <Pill tone="income">Committed {d.committedAt ? new Date(d.committedAt).toLocaleString("en-IN") : ""}</Pill>}
-      </header>
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        back={<Link to="/import" className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft className="size-4" /> Imports</Link>}
+        title={d.fileName ?? "Pasted rows"}
+        subtitle={`${d.profile ? `${d.profile} · ` : ""}${d.accountName} · ${d.rowCount} rows${d.periodFrom ? ` · ${fmtDate(d.periodFrom, true)} – ${fmtDate(d.periodTo, true)}` : ""}`}
+        actions={!committed ? <><Button variant="ghost" onClick={() => setMappingOpen((v) => !v)}>Columns &amp; period</Button><Button variant="primary" loading={commit.isPending} disabled={counts.error > 0 || (counts.new + counts.matched) === 0} onClick={() => commit.mutate({ currency, importId: id })}><Check className="size-4" /> Post {counts.new} new{counts.matched ? ` · link ${counts.matched}` : ""}</Button></> : <Pill tone="income">Committed {d.committedAt ? new Date(d.committedAt).toLocaleString("en-IN") : ""}</Pill>}
+      />
       {d.warnings.length ? <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">{d.warnings.map((w: string, i: number) => <p key={i}>{w}</p>)}</div> : null}
-      {counts.error > 0 && !committed ? <ErrorNote error={{ message: `${counts.error} row(s) could not be read. Fix the date/amount in the "Needs fixing" tab or mark them Skip before posting.` }} /> : null}
+      {counts.error > 0 && !committed ? <ErrorNote error={{ message: `${counts.error} row(s) need fixing or review. Match loan rows to a manually recorded payment, fix missing fields, or mark them Skip before posting.` }} /> : null}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         <Stat label="Money in" value={formatMoney(liability ? counts.outMinor : counts.inMinor, currency, { compact: true })} tone="income" />
         <Stat label="Money out" value={formatMoney(liability ? counts.inMinor : counts.outMinor, currency, { compact: true })} tone="expense" />
@@ -60,43 +74,63 @@ function ImportReviewPage() {
       <Panel className="!p-0 overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
           <Segmented value={tab} onChange={setTab} options={[{ value: "all", label: `All ${rows.length}` }, { value: "new", label: `New ${counts.new}` }, { value: "matched", label: `Matched ${counts.matched}` }, { value: "duplicate", label: `Recorded ${counts.duplicate}` }, { value: "error", label: `Fix ${counts.error}` }, { value: "excluded", label: `Skipped ${counts.excluded}` }]} className="flex-wrap" />
-          {!committed && tab === "duplicate" && counts.duplicate ? <Button size="sm" variant="ghost" onClick={() => decide.mutate({ currency, importId: id, decisions: visible.map((r) => ({ id: r.id, status: "new" })) })}>Treat all as new</Button> : null}
-          {!committed && tab === "matched" && counts.matched ? <Button size="sm" variant="ghost" onClick={() => decide.mutate({ currency, importId: id, decisions: visible.map((r) => ({ id: r.id, status: "new", matchEventId: null })) })}>Post all as new instead</Button> : null}
+          {!committed && tab === "duplicate" && nonLoanDuplicates.length ? <Button size="sm" variant="ghost" onClick={() => decide.mutate({ currency, importId: id, decisions: nonLoanDuplicates.map((r) => ({ id: r.id, status: "new" })) })}>Treat non-loan as new</Button> : null}
+          {!committed && tab === "matched" && nonLoanMatched.length ? <Button size="sm" variant="ghost" onClick={() => decide.mutate({ currency, importId: id, decisions: nonLoanMatched.map((r) => ({ id: r.id, status: "new", matchEventId: null })) })}>Post non-loan as new instead</Button> : null}
         </div>
         <ul className="md:hidden divide-y divide-line">
-          {visible.map((r) => <RowCard key={r.id} row={r} matched={d.matched?.[r.matchEventId]} liability={liability} cats={cats} accts={accts} currency={currency} committed={committed} onChange={(patch: Record<string, unknown>, learn?: boolean) => setRow(r, patch, learn)} />)}
+          {visible.map((r) => <RowCard key={r.id} row={r} matched={d.matched?.[r.matchEventId]} matchCandidates={d.matchCandidates?.[r.id] ?? []} allMatched={d.matched ?? {}} accountType={d.accountType} liability={liability} cats={cats} accts={accts} currency={currency} committed={committed} onChange={(patch: Record<string, unknown>, learn?: boolean) => setRow(r, patch, learn)} onRecordPayment={() => openLoanPaymentSheet(r)} />)}
           {!visible.length ? <li className="py-6 text-center text-sm text-muted">Nothing in this group.</li> : null}
         </ul>
         <div className="hidden md:block overflow-x-auto">
           <table className="table min-w-[52rem]">
             <thead><tr><th>Date</th><th>Description</th><th className="text-right">Amount</th><th>Treat as</th><th>Category / account</th><th>Payee</th><th></th></tr></thead>
             <tbody>
-              {visible.map((r) => <RowEditor key={r.id} row={r} matched={d.matched?.[r.matchEventId]} liability={liability} cats={cats} accts={accts} currency={currency} committed={committed} onChange={(patch: Record<string, unknown>, learn?: boolean) => setRow(r, patch, learn)} onSimilar={(patch: Record<string, unknown>) => similar.mutate({ currency, importId: id, rowId: r.id, ...patch, learn: true })} />)}
+              {visible.map((r) => <RowEditor key={r.id} row={r} matched={d.matched?.[r.matchEventId]} matchCandidates={d.matchCandidates?.[r.id] ?? []} allMatched={d.matched ?? {}} accountType={d.accountType} liability={liability} cats={cats} accts={accts} currency={currency} committed={committed} onChange={(patch: Record<string, unknown>, learn?: boolean) => setRow(r, patch, learn)} onSimilar={(patch: Record<string, unknown>) => similar.mutate({ currency, importId: id, rowId: r.id, ...patch, learn: true })} onRecordPayment={() => openLoanPaymentSheet(r)} />)}
               {!visible.length ? <tr><td colSpan={7} className="text-center text-muted py-6">Nothing in this group.</td></tr> : null}
             </tbody>
           </table>
         </div>
       </Panel>
-      {!committed ? <div className="flex justify-end gap-2"><Button variant="ghost" onClick={async () => { await call("cancel_import", { currency, importId: id }); navigate({ to: "/import" }); }}>Discard import</Button><Button variant="primary" loading={commit.isPending} disabled={counts.error > 0 || (counts.new + counts.matched) === 0} onClick={() => commit.mutate({ currency, importId: id })}><Check className="size-4" /> Post {counts.new} new entries</Button></div> : null}
+      {!committed ? <div className="flex justify-end gap-2"><Button variant="ghost" onClick={async () => { await call("cancel_import", { currency, importId: id }); navigate({ to: "/import" }); }}>Discard import</Button><Button variant="primary" loading={commit.isPending} disabled={counts.error > 0 || (counts.new + counts.matched) === 0} onClick={() => commit.mutate({ currency, importId: id })}><Check className="size-4" /> Post {counts.new} new{counts.matched ? ` · link ${counts.matched}` : ""}</Button></div> : null}
+      <TransactionSheet open={!!recordTx} onOpenChange={(v) => !v && setRecordTx(null)} defaults={recordTx ?? undefined} />
     </div>
   );
 }
-function RowEditor({ row, matched, liability, cats, accts, currency, committed, onChange, onSimilar }: any) {
+function RowEditor({ row, matched, matchCandidates, allMatched, accountType, liability, cats, accts, currency, committed, onChange, onSimilar, onRecordPayment }: any) {
   const r = row;
+  const isLoanReview = accountType === "loan" || r.reviewReason === "loan_payment" || r.kind === "loan_payment";
+  const candidateEvents = (matchCandidates ?? []).map((cid: string) => allMatched?.[cid]).filter(Boolean);
   const inflow = r.movementMinor !== null && (liability ? -r.movementMinor : r.movementMinor) > 0;
-  const kindOptions = liability ? (inflow ? [["card_payment", "Card payment"], ["refund", "Refund"]] : [["expense", "Expense"]]) : inflow ? [["income", "Income"], ["transfer", "Transfer in"], ["loan_borrowing", "Loan disbursal"]] : [["expense", "Expense"], ["transfer", "Transfer out"], ["card_payment", "Card payment"], ["loan_payment", "Loan EMI"]];
-  const needsCounter = ["transfer", "card_payment", "loan_payment", "loan_borrowing"].includes(r.kind);
+  const kindOptions = liability ? (inflow ? [["card_payment", "Card payment"], ["refund", "Refund"]] : [["expense", "Expense"]]) : inflow ? [["income", "Income"], ["transfer", "Transfer in"], ["loan_borrowing", "Loan disbursal"]] : [["expense", "Expense"], ["transfer", "Transfer out"], ["card_payment", "Card payment"]];
+  const needsCounter = ["transfer", "card_payment", "loan_borrowing"].includes(r.kind);
   const catKind = r.kind === "income" ? "income" : "expense";
-  const counterOptions = accts.filter((a: any) => (r.kind === "card_payment" ? a.type === "credit_card" : r.kind === "loan_payment" || r.kind === "loan_borrowing" ? a.type === "loan" : a.type !== "credit_card" && a.type !== "loan"));
+  const counterOptions = accts.filter((a: any) => (r.kind === "card_payment" ? a.type === "credit_card" : r.kind === "loan_borrowing" ? a.type === "loan" : a.type !== "credit_card" && a.type !== "loan"));
   const [date, setDate] = useState(r.date ?? ""); const [amt, setAmt] = useState(r.movementMinor !== null ? minorToInput(Math.abs(r.movementMinor)) : "");
   const muted = r.status === "duplicate" || r.status === "excluded";
   return (
     <tr className={muted ? "text-faint" : ""}>
-      <td className="whitespace-nowrap">{r.status === "error" && !committed ? <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} onBlur={() => date && onChange({ date, movementMinor: r.movementMinor ?? (parseMoneyInput(amt) ?? 0) * (inflow ? 1 : -1) })} className="w-36" /> : fmtDate(r.date, true)}</td>
+      <td className="whitespace-nowrap">{r.status === "error" && !isLoanReview && !committed ? <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} onBlur={() => date && onChange({ date, movementMinor: r.movementMinor ?? (parseMoneyInput(amt) ?? 0) * (inflow ? 1 : -1) })} className="w-36" /> : fmtDate(r.date, true)}</td>
       <td className="max-w-[16rem]"><p className="truncate" title={r.description}>{r.description}</p>{r.error ? <p className="text-xs text-expense">{r.error}</p> : null}{r.status === "matched" && matched ? <p className="text-xs text-muted">↔ {fmtDate(matched.date)} {matched.payee?.name || matched.note} · {formatMoney(matched.amountMinor, currency)} · {r.matchConfidence}% sure</p> : null}{r.status === "duplicate" ? <p className="text-xs text-muted">Exact match of an entry already in the ledger</p> : null}{r.reference ? <p className="text-xs text-faint truncate">ref {r.reference}</p> : null}</td>
-      <td className="text-right whitespace-nowrap">{r.status === "error" && !committed && r.movementMinor === null ? <Input inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value)} onBlur={() => amt && onChange({ movementMinor: (parseMoneyInput(amt) ?? 0) * (liability ? 1 : -1), date: date || undefined })} className="w-28 text-right" placeholder="out" /> : <Money minor={r.movementMinor === null ? null : liability ? -r.movementMinor : r.movementMinor} currency={currency} sign />}</td>
+      <td className="text-right whitespace-nowrap">{r.status === "error" && !isLoanReview && !committed && r.movementMinor === null ? <Input inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value)} onBlur={() => amt && onChange({ movementMinor: (parseMoneyInput(amt) ?? 0) * (liability ? 1 : -1), date: date || undefined })} className="w-28 text-right" placeholder="out" /> : <Money minor={r.movementMinor === null ? null : liability ? -r.movementMinor : r.movementMinor} currency={currency} sign />}</td>
       <td>
-        {committed ? <Pill tone={r.status === "posted" ? "income" : "neutral"}>{STATUS_LABEL[r.status]}</Pill> : (
+        {committed ? <Pill tone={r.status === "posted" ? "income" : "neutral"}>{STATUS_LABEL[r.status]}</Pill> : r.status === "error" || isLoanReview ? (
+          <div className="flex flex-col gap-1.5">
+            {r.status === "matched" ? (
+              <Select value="matched" onChange={(e) => { const v = e.target.value; if (v === "excluded") onChange({ status: "excluded" }); else if (v !== "matched") onChange({ status: "matched", matchEventId: v }); }} className="min-w-40">
+                <option value="matched">Matches existing</option>
+                {candidateEvents.filter((m: any) => m.id !== r.matchEventId).map((m: any) => <option key={m.id} value={m.id}>Match: {fmtDate(m.date)} · {m.payee?.name || m.note || "Loan payment"}</option>)}
+                <option value="excluded">Skip</option>
+              </Select>
+            ) : candidateEvents.length ? (
+              <Select value="" onChange={(e) => e.target.value && onChange({ status: "matched", matchEventId: e.target.value })} className="min-w-44">
+                <option value="">{r.status === "excluded" ? "Skipped · match payment…" : "Match existing payment…"}</option>
+                {candidateEvents.map((m: any) => <option key={m.id} value={m.id}>{fmtDate(m.date)} · {m.payee?.name || m.note || "Loan payment"} · {formatMoney(m.amountMinor, currency)}</option>)}
+              </Select>
+            ) : (
+              <Pill tone={r.status === "error" ? "expense" : "neutral"}>{STATUS_LABEL[r.status]}</Pill>
+            )}
+          </div>
+        ) : (
           <Select value={r.status === "new" ? `kind:${r.kind ?? "expense"}` : r.status} onChange={(e) => { const v = e.target.value; if (v.startsWith("kind:")) onChange({ status: "new", kind: v.slice(5), matchEventId: null }); else onChange({ status: v }); }} className="min-w-36">
             <optgroup label="Record as new">{kindOptions.map(([k, label]) => <option key={k} value={`kind:${k}`}>{label}</option>)}</optgroup>
             <optgroup label="Don't record">{r.matchEventId ? <option value="matched">Link to existing</option> : null}<option value="duplicate">Already recorded</option><option value="excluded">Skip</option></optgroup>
@@ -108,17 +142,23 @@ function RowEditor({ row, matched, liability, cats, accts, currency, committed, 
         {r.status === "new" && !committed && r.matchConfidence ? <p className="text-[10px] text-faint">{r.matchConfidence >= 85 ? "from your rules" : r.matchConfidence >= 75 ? "from payee memory" : "guess"}</p> : null}
       </td>
       <td>{r.status === "new" && !committed ? <Input value={r.payeeName ?? ""} placeholder="Payee" onChange={(e) => { r.payeeName = e.target.value; }} onBlur={(e) => e.target.value !== (row.payeeName ?? "") && onChange({ payeeName: e.target.value || null }, true)} className="min-w-32" /> : <span className="text-sm">{r.payeeName ?? ""}</span>}</td>
-      <td className="whitespace-nowrap">{r.status === "new" && !committed && (r.categoryId || r.counterAccountId) ? <Button size="sm" variant="ghost" title="Apply this category and payee to every row from the same merchant" aria-label="Apply to similar rows" onClick={() => onSimilar({ categoryId: r.categoryId, payeeName: r.payeeName, kind: r.kind, counterAccountId: r.counterAccountId })}><Copy className="size-3.5" /></Button> : null}{r.status === "error" && !committed ? <Button size="sm" variant="ghost" onClick={() => onChange({ status: "excluded" })}>Skip</Button> : null}</td>
+      <td className="whitespace-nowrap">
+        {r.status === "new" && !committed && (r.categoryId || r.counterAccountId) ? <Button size="sm" variant="ghost" title="Apply this category and payee to every row from the same merchant" aria-label="Apply to similar rows" onClick={() => onSimilar({ categoryId: r.categoryId, payeeName: r.payeeName, kind: r.kind, counterAccountId: r.counterAccountId })}><Copy className="size-3.5" /></Button> : null}
+        {!committed && isLoanReview && r.status !== "matched" && r.date && r.movementMinor !== null ? <Button size="sm" variant="ghost" onClick={onRecordPayment}>Record payment</Button> : null}
+        {r.status === "error" && !committed ? <Button size="sm" variant="ghost" onClick={() => onChange({ status: "excluded" })}>Skip</Button> : null}
+      </td>
     </tr>
   );
 }
-function RowCard({ row, matched, liability, cats, accts, currency, committed, onChange }: any) {
+function RowCard({ row, matched, matchCandidates, allMatched, accountType, liability, cats, accts, currency, committed, onChange, onRecordPayment }: any) {
   const r = row;
+  const isLoanReview = accountType === "loan" || r.reviewReason === "loan_payment" || r.kind === "loan_payment";
+  const candidateEvents = (matchCandidates ?? []).map((cid: string) => allMatched?.[cid]).filter(Boolean);
   const inflow = r.movementMinor !== null && (liability ? -r.movementMinor : r.movementMinor) > 0;
-  const kindOptions = liability ? (inflow ? [["card_payment", "Card payment"], ["refund", "Refund"]] : [["expense", "Expense"]]) : inflow ? [["income", "Income"], ["transfer", "Transfer in"], ["loan_borrowing", "Loan disbursal"]] : [["expense", "Expense"], ["transfer", "Transfer out"], ["card_payment", "Card payment"], ["loan_payment", "Loan EMI"]];
-  const needsCounter = ["transfer", "card_payment", "loan_payment", "loan_borrowing"].includes(r.kind);
+  const kindOptions = liability ? (inflow ? [["card_payment", "Card payment"], ["refund", "Refund"]] : [["expense", "Expense"]]) : inflow ? [["income", "Income"], ["transfer", "Transfer in"], ["loan_borrowing", "Loan disbursal"]] : [["expense", "Expense"], ["transfer", "Transfer out"], ["card_payment", "Card payment"]];
+  const needsCounter = ["transfer", "card_payment", "loan_borrowing"].includes(r.kind);
   const catKind = r.kind === "income" ? "income" : "expense";
-  const counterOptions = accts.filter((a: any) => (r.kind === "card_payment" ? a.type === "credit_card" : r.kind === "loan_payment" || r.kind === "loan_borrowing" ? a.type === "loan" : a.type !== "credit_card" && a.type !== "loan"));
+  const counterOptions = accts.filter((a: any) => (r.kind === "card_payment" ? a.type === "credit_card" : r.kind === "loan_borrowing" ? a.type === "loan" : a.type !== "credit_card" && a.type !== "loan"));
   const muted = r.status === "duplicate" || r.status === "excluded";
   return (
     <li className={`py-3 flex flex-col gap-2 ${muted ? "opacity-60" : ""}`}>
@@ -126,7 +166,22 @@ function RowCard({ row, matched, liability, cats, accts, currency, committed, on
         <div className="min-w-0"><p className="text-sm font-medium break-words">{r.description}</p><p className="text-xs text-muted">{fmtDate(r.date, true)}{r.reference ? ` · ref ${r.reference}` : ""}</p>{r.error ? <p className="text-xs text-expense">{r.error}</p> : null}{r.status === "matched" && matched ? <p className="text-xs text-muted">↔ {fmtDate(matched.date)} {matched.payee?.name || matched.note} · {formatMoney(matched.amountMinor, currency)}</p> : null}{r.status === "duplicate" ? <p className="text-xs text-muted">Already in the ledger</p> : null}</div>
         <Money minor={r.movementMinor === null ? null : liability ? -r.movementMinor : r.movementMinor} currency={currency} sign className="shrink-0 text-sm font-semibold" />
       </div>
-      {committed ? <Pill tone={r.status === "posted" ? "income" : "neutral"} className="self-start">{STATUS_LABEL[r.status]}</Pill> : (
+      {committed ? <Pill tone={r.status === "posted" ? "income" : "neutral"} className="self-start">{STATUS_LABEL[r.status]}</Pill> : r.status === "error" || isLoanReview ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Pill tone={r.status === "error" ? "expense" : "neutral"}>{STATUS_LABEL[r.status]}</Pill>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {candidateEvents.length && r.status !== "matched" ? (
+              <Select value="" onChange={(e) => e.target.value && onChange({ status: "matched", matchEventId: e.target.value })} className="!min-h-8 text-xs">
+                <option value="">Match payment…</option>
+                {candidateEvents.map((m: any) => <option key={m.id} value={m.id}>{fmtDate(m.date)} · {m.payee?.name || m.note || "Loan payment"}</option>)}
+              </Select>
+            ) : null}
+            {r.status !== "matched" && r.date && r.movementMinor !== null ? <Button size="sm" variant="ghost" onClick={onRecordPayment}>Record payment</Button> : null}
+            {r.status === "matched" ? <Button size="sm" variant="ghost" onClick={() => onChange({ status: "excluded" })}>Skip</Button> : null}
+            {r.status === "error" ? <Button size="sm" variant="ghost" onClick={() => onChange({ status: "excluded" })}>Skip</Button> : null}
+          </div>
+        </div>
+      ) : (
         <div className="grid grid-cols-2 gap-2">
           <Select value={r.status === "new" ? `kind:${r.kind ?? "expense"}` : r.status} onChange={(e) => { const v = e.target.value; if (v.startsWith("kind:")) onChange({ status: "new", kind: v.slice(5), matchEventId: null }); else onChange({ status: v }); }} className="!min-h-9 text-sm">
             <optgroup label="Record as new">{kindOptions.map(([k, label]) => <option key={k} value={`kind:${k}`}>{label}</option>)}</optgroup>

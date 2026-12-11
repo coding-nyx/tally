@@ -6,10 +6,19 @@ import { suggestMapping, detectProfile } from "../import/detect.ts";
 import { buildRows, fingerprint, inferPeriod } from "../import/rows.ts";
 import { tableFromPdfRuns } from "../import/pdf.ts";
 import { estimateTax, compareRegimes } from "../tax.ts";
-import { emiFor, amortisation, splitEmi } from "../loans.ts";
+import { emiFor, amortisation, splitEmi, remainingSchedule, simulatePrepayment, aggregateScheduleBars } from "../loans.ts";
+import { buildLoanProjection, buildCashProjection, expandRecurringFlows, buildInvestmentProjection, buildCardProjection, recurringTemplateAmountMinor } from "../projections.ts";
+import { detectSubscriptionCandidates, evaluateSubscriptionCycle, monthlyEquivalentMinor, annualEquivalentMinor } from "../subscriptions.ts";
+import { diagnoseDiscrepancies, cashEffectForAccount } from "../reconciliation.ts";
 import { merchantKey, merchantTokens, tokenSimilarity } from "../text.ts";
 import { formatMoney, parseMoneyInput } from "../money.ts";
 import { addMonths, financialYear, financialYearRange, monthEnd } from "../dates.ts";
+import { ops } from "../ops.ts";
+import { UNCATEGORISED_CATEGORY_IDS, UNCATEGORISED_EXPENSE, OTHER_INCOME } from "../defaults.ts";
+import { countUncategorised, listTransactions } from "../ledger.server.ts";
+import { buildAccountProjection, recurringDeltaForAccount } from "../projections.server.ts";
+import { advance } from "../recurring.server.ts";
+import { netWorthOf } from "../reports.server.ts";
 
 test("dates: common Indian bank formats", () => {
   assert.equal(parseDate("01/04/2026", "dmy"), "2026-04-01");
@@ -130,4 +139,301 @@ test("money and dates", () => {
   assert.equal(addMonths("2026-01-31", 1), "2026-02-28");
   assert.equal(financialYear("2026-02-01"), "2025-26");
   assert.deepEqual(financialYearRange("2025-26"), { from: "2025-04-01", to: "2026-03-31" });
+});
+
+test("loans: remaining schedule, underwater detection, prepayment simulation", () => {
+  assert.deepEqual(splitEmi(0, 900, 100000), { interestMinor: 0, principalMinor: 0 });
+  assert.deepEqual(splitEmi(50000, 900, 0), { interestMinor: 0, principalMinor: 0 });
+  const emi = emiFor(100000000, 900, 120); // ₹10L at 9% for 10y
+  const sim = simulatePrepayment(100000000, { annualRateBps: 900, emiMinor: emi }, "2026-05-05", addMonths, 500000, 10000000);
+  assert.equal(sim.baseline.underwater, false);
+  assert.equal(sim.accelerated.underwater, false);
+  assert.equal(sim.baseline.months, 120);
+  assert.ok(sim.monthsSaved > 20, `expected >20 months saved, got ${sim.monthsSaved}`);
+  assert.ok(sim.interestSavedMinor > 0);
+  // Underwater check when EMI <= monthly interest
+  const underwater = remainingSchedule(100000000, { annualRateBps: 1200, emiMinor: 500000 }, "2026-05-05", addMonths);
+  assert.equal(underwater.underwater, true);
+  assert.equal(underwater.months, 0);
+  assert.equal(underwater.payoffDate, null);
+  const bars = aggregateScheduleBars(sim.baseline.rows);
+  assert.ok(bars.length > 0 && bars.length <= 12);
+});
+
+test("loan payment input rejects unsafe or ambiguous auto-splits", () => {
+  const account = "11111111-1111-4111-8111-111111111111";
+  const loan = "22222222-2222-4222-8222-222222222222";
+  const parse = (transaction: Record<string, unknown>) => ops.create_transaction.input.safeParse({
+    transaction: { kind: "loan_payment", fromAccountId: account, loanAccountId: loan, date: "2026-05-05", ...transaction },
+  });
+
+  assert.equal(parse({ emiMinor: 10000 }).success, false, "an estimate needs exact reviewed components");
+  assert.equal(parse({ emiMinor: 10000, allocationConfirmed: true }).success, false, "a bare boolean never confirms an unknown split");
+  assert.equal(parse({ emiMinor: 10000, confirmedPrincipalMinor: 6000, confirmedInterestMinor: 3500, feeMinor: 500 }).success, true);
+  assert.equal(parse({ emiMinor: 10000, principalMinor: 5000, confirmedPrincipalMinor: 5000, confirmedInterestMinor: 5000 }).success, false, "EMI and explicit allocation are mutually exclusive");
+  assert.equal(parse({ emiMinor: 10000, confirmedPrincipalMinor: 0, confirmedInterestMinor: 0, feeMinor: 10000 }).success, true, "fees may equal the total");
+  assert.equal(parse({ emiMinor: 10000, confirmedPrincipalMinor: 0, confirmedInterestMinor: 0, feeMinor: 10001 }).success, false, "fees cannot exceed the total EMI");
+  assert.equal(parse({ emiMinor: 10000, confirmedPrincipalMinor: 5000, confirmedInterestMinor: 4000 }).success, false, "reviewed components must add to the total");
+});
+
+test("loans: a capped schedule never claims a false payoff", () => {
+  const capped = remainingSchedule(100_000_000, { annualRateBps: 100, emiMinor: 90_000 }, "2026-01-31", addMonths);
+  assert.equal(capped.rows.length, 1200);
+  assert.equal(capped.payoffDate, null);
+  assert.equal(capped.truncated, true);
+  assert.ok(capped.rows.at(-1)!.closingMinor > 0);
+});
+
+test("dates: addMonths remains unanchored while recurring schedules preserve their original due day", () => {
+  const feb = addMonths("2026-01-31", 1);
+  assert.equal(feb, "2026-02-28");
+  assert.equal(addMonths(feb, 1), "2026-03-28");
+  for (const [day, feb2026, mar2026, feb2028, mar2028] of [
+    [28, "2026-02-28", "2026-03-28", "2028-02-28", "2028-03-28"],
+    [29, "2026-02-28", "2026-03-29", "2028-02-29", "2028-03-29"],
+    [30, "2026-02-28", "2026-03-30", "2028-02-29", "2028-03-30"],
+    [31, "2026-02-28", "2026-03-31", "2028-02-29", "2028-03-31"],
+  ] as const) {
+    assert.equal(advance(`2026-01-${day}`, "monthly", day), feb2026);
+    assert.equal(advance(feb2026, "monthly", day), mar2026);
+    assert.equal(advance(`2028-01-${day}`, "monthly", day), feb2028);
+    assert.equal(advance(feb2028, "monthly", day), mar2028);
+  }
+});
+
+test("projections: an EMI total already includes its fee", () => {
+  assert.equal(recurringDeltaForAccount({ kind: "loan_payment", fromAccountId: "bank", emiMinor: 10_000, feeMinor: 500 }, "bank"), -10_000);
+});
+
+test("projections: injected asOf controls the current projection month", async () => {
+  const account = { id: "loan", type: "loan", balanceMinor: 1000 } as any;
+  const projection = await buildAccountProjection({} as any, "INR", account, [{ month: "2031-07", balanceMinor: 1000 }], { loan: undefined }, "2031-07-15");
+  assert.equal(projection.currentMonth, "2031-07");
+});
+
+test("projections: loan, cash, investment and card curves", () => {
+  const hist = [
+    { month: "2026-03", balanceMinor: 1000000 },
+    { month: "2026-04", balanceMinor: 950000 },
+    { month: "2026-05", balanceMinor: 900000 },
+  ];
+  const loanProj = buildLoanProjection("l1", hist, 900000, "2026-05", { annualRateBps: 900, emiMinor: 100000 }, "2026-06-05");
+  assert.equal(loanProj.points[2].actualMinor, 900000);
+  assert.equal(loanProj.points[2].projectedMinor, 900000);
+  assert.ok(loanProj.points.at(-1)!.projectedMinor === 0);
+
+  const flows = expandRecurringFlows([{ frequency: "monthly", nextDate: "2026-06-01", deltaMinor: 50000 }], "2026-05-15", "2026-08-31");
+  assert.equal(flows.length, 3);
+  const cashProj = buildCashProjection("b1", "bank", hist, 900000, "2026-05", flows, 3);
+  assert.equal(cashProj.points.length, 6);
+  assert.equal(cashProj.points[3].projectedMinor, 950000);
+  assert.equal(cashProj.points[3].benchmarkMinor, 850000); // -50000/mo trailing trend
+
+  const invProj = buildInvestmentProjection("i1", hist, 900000, 800000, "2026-05", 1200, 10000, 12);
+  assert.equal(invProj.points.length, 15);
+  assert.ok(invProj.points.at(-1)!.projectedMinor! > invProj.points.at(-1)!.benchmarkMinor!);
+
+  const cardProj = buildCardProjection("c1", hist, 50000, "2026-05", 200000, 30000, 15000, 3);
+  assert.equal(cardProj.points.length, 6);
+  assert.equal(cardProj.points[3].projectedMinor, 35000);
+  assert.equal(cardProj.points[3].benchmarkMinor, 200000);
+});
+
+test("netWorthOf: loans excluded by default, card debt included by default, both separately toggleable", () => {
+  const accounts = [
+    { id: "b1", currency: "INR", type: "bank", name: "HDFC", archived: false, createdAt: 1, balanceMinor: 100_000, openingKnown: true, lastActivity: null, marketValueMinor: null, liability: false },
+    { id: "c1", currency: "INR", type: "cash", name: "Wallet", archived: false, createdAt: 1, balanceMinor: 20_000, openingKnown: true, lastActivity: null, marketValueMinor: null, liability: false },
+    { id: "i1", currency: "INR", type: "investment", name: "MF", archived: false, createdAt: 1, balanceMinor: 50_000, openingKnown: true, lastActivity: null, marketValueMinor: 80_000, liability: false },
+    { id: "cc1", currency: "INR", type: "credit_card", name: "Card", archived: false, createdAt: 1, balanceMinor: 30_000, openingKnown: true, lastActivity: null, marketValueMinor: null, liability: true },
+    { id: "l1", currency: "INR", type: "loan", name: "Home Loan", archived: false, createdAt: 1, balanceMinor: 500_000, openingKnown: true, lastActivity: null, marketValueMinor: null, liability: true },
+    { id: "l2", currency: "INR", type: "loan", name: "Archived Loan", archived: true, createdAt: 1, balanceMinor: 999_000, openingKnown: true, lastActivity: null, marketValueMinor: null, liability: true },
+    { id: "b2", currency: "INR", type: "bank", name: "Excluded Bank", archived: false, createdAt: 1, balanceMinor: 999_000, includeInNetWorth: false, openingKnown: true, lastActivity: null, marketValueMinor: null, liability: false },
+  ] as any[];
+
+  const def = netWorthOf(accounts);
+  assert.equal(def.includeLoans, false);
+  assert.equal(def.includeCreditCards, true);
+  assert.equal(def.assetsMinor, 200_000);
+  assert.equal(def.cardsMinor, 30_000);
+  assert.equal(def.loansMinor, 500_000);
+  assert.equal(def.liabilitiesMinor, 30_000);
+  assert.equal(def.netMinor, 170_000);
+
+  const bothOn = netWorthOf(accounts, { includeLoans: true, includeCreditCards: true });
+  assert.equal(bothOn.liabilitiesMinor, 530_000);
+  assert.equal(bothOn.netMinor, -330_000);
+
+  const bothOff = netWorthOf(accounts, { includeLoans: false, includeCreditCards: false });
+  assert.equal(bothOff.liabilitiesMinor, 0);
+  assert.equal(bothOff.netMinor, 200_000);
+
+  const loansOnly = netWorthOf(accounts, { includeLoans: true, includeCreditCards: false });
+  assert.equal(loansOnly.liabilitiesMinor, 500_000);
+  assert.equal(loansOnly.netMinor, -300_000);
+});
+
+test("ops schemas: netWorth settings and replacement-aware EMI preview", () => {
+  assert.equal(ops.update_settings.input.safeParse({ netWorth: { includeLoans: true } }).success, true);
+  assert.equal(ops.update_settings.input.safeParse({ netWorth: { includeCreditCards: false } }).success, true);
+  assert.equal(ops.preview_loan_payment.input.safeParse({ accountId: "11111111-1111-4111-8111-111111111111", date: "2026-03-31", emiMinor: 10000, replacesEventId: "22222222-2222-4222-8222-222222222222" }).success, true);
+  assert.equal(ops.create_subscription.input.safeParse({ name: "Netflix", amountMinor: 64900, frequency: "monthly", nextBillingDate: "2026-12-15" }).success, true);
+  assert.equal(ops.diagnose_reconciliation.input.safeParse({ balances: [{ accountId: "11111111-1111-4111-8111-111111111111", actualBalanceMinor: 50000 }] }).success, true);
+});
+
+test("projections: empty history does not double-count currentMonth scheduled flows", () => {
+  const res = buildCashProjection("b1", "bank", [], 100_000, "2026-05", [
+    { date: "2026-05-25", deltaMinor: -10_000 },
+    { date: "2026-06-25", deltaMinor: -10_000 },
+  ], 2);
+  assert.equal(res.points[0].projectedMinor, 80_000);
+  assert.equal(res.points[1].projectedMinor, 80_000);
+});
+
+test("loans: simulatePrepayment marks truncated and underwater-rescue schedules as non-comparable", () => {
+  const trunc = simulatePrepayment(100_000_000, { annualRateBps: 100, emiMinor: 90_000 }, "2026-01-31", addMonths, 50_000, 0);
+  assert.equal(trunc.baseline.truncated, true);
+  assert.equal(trunc.comparable, false);
+  assert.equal(trunc.monthsSaved, 0);
+  assert.equal(trunc.interestSavedMinor, 0);
+
+  const rescue = simulatePrepayment(100_000_000, { annualRateBps: 1200, emiMinor: 900_000 }, "2026-05-05", addMonths, 500_000, 0);
+  assert.equal(rescue.baseline.underwater, true);
+  assert.equal(rescue.accelerated.underwater, false);
+  assert.equal(rescue.comparable, false);
+  assert.ok(rescue.accelerated.months > 0);
+});
+
+test("recurringTemplateAmountMinor: handles emiMinor, amountMinor, splits, and explicit loan parts", () => {
+  assert.equal(recurringTemplateAmountMinor({ kind: "loan_payment", emiMinor: 50_000, feeMinor: 500 }), 50_000);
+  assert.equal(recurringTemplateAmountMinor({ kind: "loan_payment", principalMinor: 40_000, interestMinor: 9_500, feeMinor: 500 }), 50_000);
+  assert.equal(recurringTemplateAmountMinor({ kind: "expense", amountMinor: 12_000 }), 12_000);
+  assert.equal(recurringTemplateAmountMinor({ kind: "expense", splits: [{ amountMinor: 4_000 }, { amountMinor: 6_000 }] }), 10_000);
+});
+
+test("subscriptions: detects recurring plans, tolerates FX drift, rejects variable spend, and flags price hikes/zombies", () => {
+  assert.equal(monthlyEquivalentMinor(120_000, "yearly"), 10_000);
+  assert.equal(annualEquivalentMinor(10_000, "monthly"), 120_000);
+
+  const charges = [
+    // Monthly subscription with slight FX drift (Claude)
+    { id: "c1", date: "2026-09-10", amountMinor: 172_000, accountId: "card1", categoryId: "expense:Subscriptions", payeeName: "Claude AI", note: "CLAUDE.AI" },
+    { id: "c2", date: "2026-10-10", amountMinor: 174_500, accountId: "card1", categoryId: "expense:Subscriptions", payeeName: "Claude AI", note: "CLAUDE.AI" },
+    { id: "c3", date: "2026-11-10", amountMinor: 176_000, accountId: "card1", categoryId: "expense:Subscriptions", payeeName: "Claude AI", note: "CLAUDE.AI" },
+    // Variable grocery spend (Swiggy) - must NOT be detected
+    { id: "s1", date: "2026-11-01", amountMinor: 25_000, accountId: "bank1", categoryId: "expense:Dining", payeeName: "Swiggy", note: "SWIGGY" },
+    { id: "s2", date: "2026-11-03", amountMinor: 110_000, accountId: "bank1", categoryId: "expense:Dining", payeeName: "Swiggy", note: "SWIGGY" },
+    { id: "s3", date: "2026-11-05", amountMinor: 42_000, accountId: "bank1", categoryId: "expense:Dining", payeeName: "Swiggy", note: "SWIGGY" },
+    { id: "s4", date: "2026-11-07", amountMinor: 89_000, accountId: "bank1", categoryId: "expense:Dining", payeeName: "Swiggy", note: "SWIGGY" },
+  ];
+
+  const detected = detectSubscriptionCandidates(charges, new Set(), new Set(), "2026-11-20");
+  assert.equal(detected.length, 1);
+  assert.equal(detected[0].merchantKey, "claude");
+  assert.equal(detected[0].frequency, "monthly");
+  assert.equal(detected[0].nextDate, "2026-12-10");
+
+  // Live cycle evaluation: paid this cycle + price increase
+  const priceHike = evaluateSubscriptionCycle(
+    { amountMinor: 64_900, frequency: "monthly", anchorDay: 5, nextBillingDate: "2026-12-05", lastBilledDate: "2026-11-05", status: "active", updatedAt: "2026-11-05T00:00:00Z" },
+    [{ id: "n1", date: "2026-12-05", amountMinor: 79_900, accountId: "card1", categoryId: "expense:Subscriptions", payeeName: "Netflix", note: "Netflix" }],
+    "2026-12-10",
+  );
+  assert.equal(priceHike.paidCurrentCycle, true);
+  assert.equal(priceHike.effectiveNextBillingDate, "2027-01-05");
+  assert.equal(priceHike.priceDeltaMinor, 15_000);
+  assert.equal(priceHike.health, "price_increased");
+
+  // Zombie charge after cancellation
+  const zombie = evaluateSubscriptionCycle(
+    { amountMinor: 64_900, frequency: "monthly", anchorDay: 5, nextBillingDate: "2026-12-05", lastBilledDate: "2026-11-05", status: "cancelled", updatedAt: "2026-11-20T00:00:00Z" },
+    [{ id: "z1", date: "2026-12-05", amountMinor: 64_900, accountId: "card1", categoryId: "expense:Subscriptions", payeeName: "Netflix", note: "Netflix" }],
+    "2026-12-10",
+  );
+  assert.equal(zombie.health, "zombie");
+  assert.equal(zombie.zombieCharge?.eventId, "z1");
+});
+
+test("reconciliation: detects cross-account card payment, bank->loan EMI, missing opening, and duplicates", () => {
+  assert.equal(cashEffectForAccount(false, -15_000), -15_000);
+  assert.equal(cashEffectForAccount(true, -15_000), 15_000);
+
+  const diag = diagnoseDiscrepancies({
+    asOf: "2026-12-10",
+    accounts: [
+      { accountId: "bank1", name: "HDFC", type: "bank", liability: false, ledgerMinor: 100_000, actualMinor: 85_000, marketValueMinor: null, holdingsCount: 0, opening: { date: "2026-01-01", balanceMinor: 50_000 }, earliestTxDate: "2026-01-05", loanEmiMinor: null },
+      { accountId: "card1", name: "Millennia", type: "credit_card", liability: true, ledgerMinor: 20_000, actualMinor: 5_000, marketValueMinor: null, holdingsCount: 0, opening: { date: "2026-01-01", balanceMinor: 0 }, earliestTxDate: "2026-02-01", loanEmiMinor: null },
+      { accountId: "cash1", name: "Wallet", type: "cash", liability: false, ledgerMinor: -5_000, actualMinor: 2_000, marketValueMinor: null, holdingsCount: 0, opening: null, earliestTxDate: "2026-11-01", loanEmiMinor: null },
+      { accountId: "bank2", name: "ICICI", type: "bank", liability: false, ledgerMinor: 200_000, actualMinor: 150_000, marketValueMinor: null, holdingsCount: 0, opening: { date: "2026-01-01", balanceMinor: 200_000 }, earliestTxDate: null, loanEmiMinor: null },
+      { accountId: "loan1", name: "Home Loan", type: "loan", liability: true, ledgerMinor: 500_000, actualMinor: 458_000, marketValueMinor: null, holdingsCount: 0, opening: { date: "2026-01-01", balanceMinor: 500_000 }, earliestTxDate: null, loanEmiMinor: 50_000 },
+    ],
+    recentTransactions: [
+      { id: "d1", date: "2026-12-01", kind: "expense", accountId: "cash1", amountMinor: 7_000, signedEffectMinor: -7_000, label: "Coffee" },
+      { id: "d2", date: "2026-12-02", kind: "expense", accountId: "cash1", amountMinor: 7_000, signedEffectMinor: -7_000, label: "Coffee" },
+    ],
+    draftImports: [],
+  });
+
+  assert.equal(diag.summary.discrepantCount, 5);
+  assert.ok(diag.crossAccountSuggestions.some((s) => s.kind === "card_payment" && s.fromAccountId === "bank1" && s.toAccountId === "card1" && s.amountMinor === 15_000));
+  assert.ok(diag.crossAccountSuggestions.some((s) => s.kind === "loan_payment" && s.fromAccountId === "bank2" && s.toAccountId === "loan1" && s.amountMinor === 50_000 && s.principalMinor === 42_000 && s.interestMinor === 8_000));
+  const cashDiag = diag.accounts.find((a) => a.accountId === "cash1")!;
+  assert.equal(cashDiag.suggestedOpeningMinor, 7_000);
+  assert.ok(cashDiag.findings.some((f) => f.kind === "missing_opening"));
+  assert.ok(cashDiag.findings.some((f) => f.kind === "possible_duplicate"));
+});
+
+test("uncategorised defaults: includes expense:Uncategorised and income:Other, excludes expense:Personal", async () => {
+  assert.deepEqual([...UNCATEGORISED_CATEGORY_IDS], [UNCATEGORISED_EXPENSE, OTHER_INCOME]);
+  assert.equal((UNCATEGORISED_CATEGORY_IDS as readonly string[]).includes("expense:Personal"), false);
+
+  const parsedTrue = ops.list_transactions.input.parse({ currency: "INR", uncategorised: true }) as { uncategorised?: boolean };
+  const parsedFalse = ops.list_transactions.input.parse({ currency: "INR", uncategorised: false }) as { uncategorised?: boolean };
+  assert.equal(parsedTrue.uncategorised, true);
+  assert.equal(parsedFalse.uncategorised, false);
+
+  const calls: Array<{ sql: string; params: unknown[] }> = [];
+  const mockCtx = {
+    owner: "test-owner",
+    actor: "test",
+    db: {
+      query: async (sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql.includes("SELECT count(*)")) return { rows: [{ n: "3", income: "100000", expense: "100000" }] };
+        return { rows: [] };
+      },
+    },
+  } as any;
+
+  // uncategorised: true applies identical parameterized predicate to count and paged ids queries
+  const resTrue = await listTransactions(mockCtx, "INR", { uncategorised: true, limit: 2, offset: 2 });
+  assert.equal(resTrue.total, 3);
+  assert.equal(resTrue.limit, 2);
+  assert.equal(resTrue.offset, 2);
+  assert.equal(calls.length, 2);
+  const [countCall, idsCall] = calls;
+  assert.deepEqual(countCall.params, ["test-owner", "INR", [UNCATEGORISED_EXPENSE, OTHER_INCOME]]);
+  assert.deepEqual(idsCall.params, countCall.params);
+  assert.match(countCall.sql, /p\.category_id = ANY\(\$3::text\[\]\)/);
+  assert.match(idsCall.sql, /p\.category_id = ANY\(\$3::text\[\]\)/);
+  assert.doesNotMatch(countCall.sql, /expense:Personal/);
+  assert.doesNotMatch(countCall.sql, /LIMIT|OFFSET/);
+  assert.match(idsCall.sql, /LIMIT 2 OFFSET 2$/);
+
+  // uncategorised: false disables the filter
+  calls.length = 0;
+  await listTransactions(mockCtx, "INR", { uncategorised: false, limit: 50, offset: 0 });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0].params, ["test-owner", "INR"]);
+  assert.doesNotMatch(calls[0].sql, /p\.category_id = ANY/);
+
+  // countUncategorised uses the same live-event + uncategorised predicate without restricting event_kind to ('expense','income')
+  calls.length = 0;
+  const n = await countUncategorised(mockCtx, "INR");
+  assert.equal(n, 3);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].params, ["test-owner", "INR", [UNCATEGORISED_EXPENSE, OTHER_INCOME]]);
+  assert.match(calls[0].sql, /e\.event_kind<>'reversal'/);
+  assert.match(calls[0].sql, /p\.category_id = ANY\(\$3::text\[\]\)/);
+  assert.doesNotMatch(calls[0].sql, /event_kind IN/);
+  assert.doesNotMatch(calls[0].sql, /expense:Personal/);
 });

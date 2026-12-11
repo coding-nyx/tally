@@ -4,9 +4,9 @@ import { z } from "zod";
 import { Trash2, Plus, Wand2 } from "lucide-react";
 import { useOp, useAction, apiBase } from "@/lib/api";
 import { usePrefs, setPrefs } from "@/lib/prefs";
-import { Panel, Button, Field, Input, Select, Spinner, Pill, Segmented, Progress } from "@/components/ui/primitives";
-import { TransactionSheet } from "@/components/transaction-sheet";
+import { Panel, Button, Field, Input, Select, Spinner, Pill, Segmented, Progress, PageHeader, Switch } from "@/components/ui/primitives";
 import { formatMoney, parseMoneyInput, minorToInput } from "@/lib/core/money";
+import { recurringTemplateAmountMinor } from "@/lib/core/projections";
 import { monthKey, shiftMonth } from "@/lib/core/dates";
 import { fmtMonth, fmtDate, KIND_LABEL } from "@/components/format";
 import type { Category, Rule } from "@/lib/core/categories.server";
@@ -22,9 +22,9 @@ function SettingsPage() {
   const navigate = useNavigate({ from: "/settings" });
   const tab: Tab = s.tab ?? "general";
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="font-display text-3xl font-semibold">Settings</h1>
-      <div className="flex flex-wrap gap-1 border-b border-line">{TABS.map((t) => <button key={t} className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px ${tab === t ? "border-accent text-ink" : "border-transparent text-muted hover:text-ink"}`} onClick={() => navigate({ search: { tab: t }, replace: true })}>{LABEL[t]}</button>)}</div>
+    <div className="flex flex-col gap-5">
+      <PageHeader title="Settings" subtitle="Display preferences, categories, monthly budgets, rules, recurring schedules and integrations." />
+      <div className="flex overflow-x-auto no-scrollbar whitespace-nowrap gap-1 border-b border-line -mx-1 px-1">{TABS.map((t) => <button key={t} className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px shrink-0 transition-colors ${tab === t ? "border-accent text-ink" : "border-transparent text-muted hover:text-ink"}`} onClick={() => navigate({ search: { tab: t }, replace: true })}>{LABEL[t]}</button>)}</div>
       {tab === "general" ? <General /> : tab === "categories" ? <Categories /> : tab === "budgets" ? <Budgets /> : tab === "rules" ? <Rules /> : tab === "recurring" ? <Recurring /> : tab === "assistant" ? <Assistant /> : tab === "connect" ? <Connect /> : <Data />}
     </div>
   );
@@ -37,10 +37,49 @@ function General() {
   const [goalName, setGoalName] = useState<string | null>(null); const [goalTarget, setGoalTarget] = useState<string | null>(null);
   if (settings.isLoading) return <Spinner />;
   const g = settings.data?.savingsGoal?.[currency];
+  const includeLoans = settings.data?.netWorth?.includeLoans ?? false;
+  const includeCreditCards = settings.data?.netWorth?.includeCreditCards ?? true;
   return (
     <div className="grid gap-4 md:grid-cols-2">
-      <Panel title="Display"><Field label="Theme"><Segmented value={theme} onChange={(v) => setPrefs({ theme: v })} options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} /></Field><Field label="Default currency" className="mt-3" hint="Each currency keeps its own accounts and entries."><Segmented value={settings.data?.defaultCurrency ?? "INR"} onChange={(v) => { save.mutate({ defaultCurrency: v }); setPrefs({ currency: v }); }} options={[{ value: "INR", label: "INR ₹" }, { value: "USD", label: "USD $" }]} /></Field></Panel>
-      <Panel title={`Monthly savings goal (${currency})`} subtitle="Shown on the home page against this month's net."><form className="grid grid-cols-2 gap-3" onSubmit={(e) => { e.preventDefault(); goal.mutate({ currency, name: goalName ?? g?.name ?? "Savings", targetMinor: parseMoneyInput(goalTarget ?? (g ? minorToInput(g.targetMinor) : "0")) ?? 0 }); }}><Field label="Name"><Input value={goalName ?? g?.name ?? ""} onChange={(e) => setGoalName(e.target.value)} placeholder="Emergency fund" /></Field><Field label="Target per month"><Input inputMode="decimal" value={goalTarget ?? (g ? minorToInput(g.targetMinor) : "")} onChange={(e) => setGoalTarget(e.target.value)} /></Field><div className="col-span-2"><Button type="submit" variant="primary" size="sm" loading={goal.isPending}>Save goal</Button></div></form></Panel>
+      <Panel title="Display">
+        <Field label="Theme"><Segmented value={theme} onChange={(v) => setPrefs({ theme: v })} options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} /></Field>
+        <Field label="Default currency" className="mt-3" hint="Each currency keeps its own accounts and entries."><Segmented value={settings.data?.defaultCurrency ?? "INR"} onChange={(v) => { save.mutate({ defaultCurrency: v }); setPrefs({ currency: v }); }} options={[{ value: "INR", label: "INR ₹" }, { value: "USD", label: "USD $" }]} /></Field>
+      </Panel>
+      <Panel title={`Monthly savings goal (${currency})`} subtitle="Shown on the home page against this month's net.">
+        <form className="grid grid-cols-2 gap-3" onSubmit={(e) => { e.preventDefault(); goal.mutate({ currency, name: goalName ?? g?.name ?? "Savings", targetMinor: parseMoneyInput(goalTarget ?? (g ? minorToInput(g.targetMinor) : "0")) ?? 0 }); }}>
+          <Field label="Name"><Input value={goalName ?? g?.name ?? ""} onChange={(e) => setGoalName(e.target.value)} placeholder="Emergency fund" /></Field>
+          <Field label="Target per month"><Input inputMode="decimal" value={goalTarget ?? (g ? minorToInput(g.targetMinor) : "")} onChange={(e) => setGoalTarget(e.target.value)} /></Field>
+          <div className="col-span-2"><Button type="submit" variant="primary" size="sm" loading={goal.isPending}>Save goal</Button></div>
+        </form>
+      </Panel>
+      <Panel title="Net worth" subtitle="Choose which debts are subtracted from your displayed net worth and net worth history." className="md:col-span-2">
+        <div className="divide-y divide-line">
+          <div className="flex items-center justify-between gap-4 py-3 first:pt-0">
+            <div>
+              <p className="text-sm font-medium text-ink">Include loans</p>
+              <p className="text-xs text-muted">Subtract outstanding loan balances from net worth and liabilities (off by default).</p>
+            </div>
+            <Switch
+              label="Include loans in net worth"
+              checked={includeLoans}
+              disabled={save.isPending}
+              onCheckedChange={(v) => save.mutate({ netWorth: { includeLoans: v } })}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 py-3 last:pb-0">
+            <div>
+              <p className="text-sm font-medium text-ink">Include credit card debt</p>
+              <p className="text-xs text-muted">Subtract credit card balances from net worth and liabilities (on by default).</p>
+            </div>
+            <Switch
+              label="Include credit card debt in net worth"
+              checked={includeCreditCards}
+              disabled={save.isPending}
+              onCheckedChange={(v) => save.mutate({ netWorth: { includeCreditCards: v } })}
+            />
+          </div>
+        </div>
+      </Panel>
     </div>
   );
 }
@@ -49,18 +88,18 @@ function Categories() {
   const create = useAction("create_category", { success: "Category added" });
   const update = useAction("update_category", { success: "Saved" });
   const merge = useAction("merge_category", { success: "Merged" });
-  const [name, setName] = useState(""); const [kind, setKind] = useState<"expense" | "income">("expense"); const [mergeFrom, setMergeFrom] = useState(""); const [mergeInto, setMergeInto] = useState("");
+  const [name, setName] = useState(""); const [kind, setKind] = useState<"expense" | "income">("expense"); const [mergeFrom, setMergeFrom] = useState(""); const [mergeInto, setMergeInto] = useState(""); const [confirmMerge, setConfirmMerge] = useState(false);
   if (cats.isLoading) return <Spinner />;
   const list = cats.data ?? [];
   return (
     <div className="grid gap-4 md:grid-cols-2">
       {(["expense", "income"] as const).map((k) => (
         <Panel key={k} title={k === "expense" ? "Expense categories" : "Income categories"}>
-          <ul className="divide-y divide-line">{list.filter((c) => c.kind === k).map((c) => <li key={c.id} className="flex items-center gap-2 py-1.5 text-sm"><span className="size-3 rounded-sm" style={{ background: c.color ?? "var(--chart-8)" }} /><input className="flex-1 bg-transparent outline-none" defaultValue={c.name} onBlur={(e) => e.target.value.trim() && e.target.value !== c.name && update.mutate({ id: c.id, name: e.target.value.trim() })} aria-label={`Rename ${c.name}`} />{c.archived ? <Pill>archived</Pill> : null}<Button size="sm" variant="ghost" onClick={() => update.mutate({ id: c.id, archived: !c.archived })}>{c.archived ? "Restore" : "Archive"}</Button></li>)}</ul>
+          <ul className="divide-y divide-line">{list.filter((c) => c.kind === k).map((c) => <li key={c.id} className="flex items-center gap-2 py-1.5 text-sm"><span className="size-3 shrink-0 rounded-sm" style={{ background: c.color ?? "var(--chart-8)" }} /><input className="flex-1 min-w-0 bg-transparent outline-none" defaultValue={c.name} onBlur={(e) => e.target.value.trim() && e.target.value !== c.name && update.mutate({ id: c.id, name: e.target.value.trim() })} aria-label={`Rename ${c.name}`} />{c.archived ? <Pill>archived</Pill> : null}<Button size="sm" variant="ghost" onClick={() => update.mutate({ id: c.id, archived: !c.archived })}>{c.archived ? "Restore" : "Archive"}</Button></li>)}</ul>
         </Panel>
       ))}
       <Panel title="Add category"><form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) { create.mutate({ kind, name: name.trim() }); setName(""); } }}><Field label="Kind"><Select value={kind} onChange={(e) => setKind(e.target.value as any)}><option value="expense">Expense</option><option value="income">Income</option></Select></Field><Field label="Name" className="flex-1 min-w-40"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field><Button type="submit" variant="primary"><Plus className="size-4" /> Add</Button></form></Panel>
-      <Panel title="Merge categories" subtitle="Moves every entry, rule and budget, then archives the source."><div className="flex flex-wrap items-end gap-2"><Field label="Merge"><Select value={mergeFrom} onChange={(e) => setMergeFrom(e.target.value)}><option value="">Choose…</option>{list.map((c) => <option key={c.id} value={c.id}>{c.kind === "income" ? "↑ " : ""}{c.name}</option>)}</Select></Field><Field label="Into"><Select value={mergeInto} onChange={(e) => setMergeInto(e.target.value)}><option value="">Choose…</option>{list.filter((c) => c.id !== mergeFrom && (!mergeFrom || c.kind === list.find((x) => x.id === mergeFrom)?.kind)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field><Button variant="danger" disabled={!mergeFrom || !mergeInto} loading={merge.isPending} onClick={() => confirm("Merge and archive the source category?") && merge.mutate({ fromId: mergeFrom, intoId: mergeInto })}>Merge</Button></div></Panel>
+      <Panel title="Merge categories" subtitle="Moves every entry, rule and budget, then archives the source."><div className="flex flex-wrap items-end gap-2"><Field label="Merge" className="flex-1 min-w-36"><Select value={mergeFrom} onChange={(e) => { setMergeFrom(e.target.value); setConfirmMerge(false); }}><option value="">Choose…</option>{list.map((c) => <option key={c.id} value={c.id}>{c.kind === "income" ? "↑ " : ""}{c.name}</option>)}</Select></Field><Field label="Into" className="flex-1 min-w-36"><Select value={mergeInto} onChange={(e) => { setMergeInto(e.target.value); setConfirmMerge(false); }}><option value="">Choose…</option>{list.filter((c) => c.id !== mergeFrom && (!mergeFrom || c.kind === list.find((x) => x.id === mergeFrom)?.kind)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>{confirmMerge ? (<div className="flex gap-1.5"><Button variant="danger" loading={merge.isPending} onClick={() => merge.mutate({ fromId: mergeFrom, intoId: mergeInto }, { onSuccess: () => { setMergeFrom(""); setMergeInto(""); setConfirmMerge(false); } })}>Confirm merge</Button><Button variant="ghost" onClick={() => setConfirmMerge(false)}>Cancel</Button></div>) : (<Button variant="danger" disabled={!mergeFrom || !mergeInto} onClick={() => setConfirmMerge(true)}>Merge</Button>)}</div></Panel>
     </div>
   );
 }
@@ -100,7 +139,7 @@ function Rules() {
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <Panel title="Rules" subtitle="Applied to imports and to the assistant's suggestions. Learned rules are created when you fix a category." action={<Button size="sm" variant="ghost" loading={apply.isPending} onClick={() => apply.mutate({ currency })}><Wand2 className="size-4" /> Apply to uncategorised</Button>}>
-        {rules.data?.length ? <ul className="divide-y divide-line text-sm">{rules.data.map((r) => <li key={r.id} className="flex items-center gap-2 py-1.5"><code className="rounded bg-surface-2 px-1.5 py-0.5 text-xs">{r.pattern}</code><span className="text-muted">→</span><span>{r.categoryId ? catName(r.categoryId) : r.transferAccountId ? `transfer to ${(accounts.data ?? []).find((a) => a.id === r.transferAccountId)?.name ?? "account"}` : ""}{r.payeeName ? ` · ${r.payeeName}` : ""}</span><Pill className="ml-auto">{r.source}</Pill><Button size="sm" variant="ghost" aria-label="Delete" onClick={() => del.mutate({ currency, id: r.id })}><Trash2 className="size-3.5" /></Button></li>)}</ul> : <p className="text-sm text-muted">No rules yet. They are learned as you categorise imports.</p>}
+        {rules.data?.length ? <ul className="divide-y divide-line text-sm">{rules.data.map((r) => <li key={r.id} className="flex flex-wrap items-center gap-2 py-2"><code className="rounded bg-surface-2 px-1.5 py-0.5 text-xs break-all">{r.pattern}</code><span className="text-muted">→</span><span className="min-w-0 flex-1">{r.categoryId ? catName(r.categoryId) : r.transferAccountId ? `transfer to ${(accounts.data ?? []).find((a) => a.id === r.transferAccountId)?.name ?? "account"}` : ""}{r.payeeName ? ` · ${r.payeeName}` : ""}</span><Pill>{r.source}</Pill><Button size="sm" variant="ghost" aria-label="Delete" onClick={() => del.mutate({ currency, id: r.id })}><Trash2 className="size-3.5" /></Button></li>)}</ul> : <p className="text-sm text-muted">No rules yet. They are learned as you categorise imports.</p>}
         <form className="mt-4 grid grid-cols-2 gap-2" onSubmit={(e) => { e.preventDefault(); if (pattern.trim()) { create.mutate({ currency, pattern: pattern.trim(), categoryId: categoryId || null, payeeName: payeeName || null, transferAccountId: transfer || null }); setPattern(""); setPayeeName(""); } }}>
           <Field label="When description contains" className="col-span-2"><Input value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="swiggy" /></Field>
           <Field label="Category"><Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}><option value="">—</option>{(cats.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.kind === "income" ? "↑ " : ""}{c.name}</option>)}</Select></Field>
@@ -110,7 +149,7 @@ function Rules() {
         </form>
       </Panel>
       <Panel title="Payees" subtitle="Remembered from your entries; defaults pre-fill the entry form.">
-        {payees.data?.length ? <ul className="divide-y divide-line text-sm max-h-[32rem] overflow-auto">{payees.data.map((p) => <li key={p.id} className="flex items-center gap-2 py-1.5"><span className="flex-1 truncate">{p.name} <span className="text-xs text-faint">×{p.useCount}</span></span><Select value={p.defaultCategoryId ?? ""} onChange={(e) => updPayee.mutate({ currency, id: p.id, defaultCategoryId: e.target.value || null })} className="w-40 !min-h-8 py-1 text-xs"><option value="">No default</option>{(cats.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></li>)}</ul> : <p className="text-sm text-muted">Payees appear as you add entries.</p>}
+        {payees.data?.length ? <ul className="divide-y divide-line text-sm max-h-[32rem] overflow-auto">{payees.data.map((p) => <li key={p.id} className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 py-2"><span className="flex-1 min-w-0 truncate">{p.name} <span className="text-xs text-faint">×{p.useCount}</span></span><Select value={p.defaultCategoryId ?? ""} onChange={(e) => updPayee.mutate({ currency, id: p.id, defaultCategoryId: e.target.value || null })} className="w-full sm:w-44 !min-h-8 py-1 text-xs"><option value="">No default</option>{(cats.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></li>)}</ul> : <p className="text-sm text-muted">Payees appear as you add entries.</p>}
       </Panel>
     </div>
   );
@@ -129,7 +168,7 @@ function Recurring() {
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <Panel title="Recurring entries" subtitle="Rent, SIPs, subscriptions. Due items appear on Home; nothing posts without you.">
-        {list.data?.length ? <ul className="divide-y divide-line text-sm">{list.data.map((r) => <li key={r.id} className="flex items-center gap-2 py-2"><div className="flex-1 min-w-0"><p className="font-medium truncate">{r.name}{!r.active ? <Pill className="ml-2">paused</Pill> : null}</p><p className="text-xs text-muted">{KIND_LABEL[r.template.kind]} · {formatMoney(r.template.amountMinor ?? r.template.principalMinor ?? 0, currency)} · {r.frequency} · next {fmtDate(r.nextDate, true)}</p></div><Button size="sm" variant="ghost" onClick={() => post.mutate({ currency, id: r.id })}>Post now</Button><Button size="sm" variant="ghost" onClick={() => post.mutate({ currency, id: r.id, skip: true })}>Skip</Button><Button size="sm" variant="ghost" onClick={() => update.mutate({ currency, id: r.id, active: !r.active })}>{r.active ? "Pause" : "Resume"}</Button><Button size="sm" variant="ghost" aria-label="Delete" onClick={() => del.mutate({ currency, id: r.id })}><Trash2 className="size-3.5" /></Button></li>)}</ul> : <p className="text-sm text-muted">Nothing scheduled.</p>}
+        {list.data?.length ? <ul className="divide-y divide-line text-sm">{list.data.map((r) => <li key={r.id} className="flex flex-col sm:flex-row sm:items-center gap-2 py-2.5"><div className="flex-1 min-w-0"><p className="font-medium truncate">{r.name}{!r.active ? <Pill className="ml-2">paused</Pill> : null}</p><p className="text-xs text-muted">{KIND_LABEL[r.template.kind]} · {formatMoney(recurringTemplateAmountMinor(r.template), currency)} · {r.frequency} · next {fmtDate(r.nextDate, true)}</p></div><div className="flex flex-wrap items-center gap-1 shrink-0"><Button size="sm" variant="ghost" onClick={() => post.mutate({ currency, id: r.id })}>Post now</Button><Button size="sm" variant="ghost" onClick={() => post.mutate({ currency, id: r.id, skip: true })}>Skip</Button><Button size="sm" variant="ghost" onClick={() => update.mutate({ currency, id: r.id, active: !r.active })}>{r.active ? "Pause" : "Resume"}</Button><Button size="sm" variant="ghost" aria-label="Delete" onClick={() => del.mutate({ currency, id: r.id })}><Trash2 className="size-3.5" /></Button></div></li>)}</ul> : <p className="text-sm text-muted">Nothing scheduled.</p>}
       </Panel>
       <Panel title="Schedule a new entry"><form className="grid grid-cols-2 gap-2" onSubmit={(e) => { e.preventDefault(); const amountMinor = parseMoneyInput(amount) ?? 0; const template = kind === "transfer" ? { kind, fromAccountId: accountId, toAccountId: toId, amountMinor, date: next, note: name } : { kind, accountId, amountMinor, categoryId: categoryId || undefined, date: next, note: name, payee: name }; create.mutate({ currency, name, template, frequency, nextDate: next }); }}>
         <Field label="Name" className="col-span-2"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Rent" required /></Field>
@@ -192,7 +231,6 @@ function Data() {
     <div className="grid gap-4 md:grid-cols-2">
       <Panel title="Export"><p className="text-sm text-muted mb-3">All entries for the selected currency as CSV. PostgreSQL backups remain the full-fidelity copy (see deploy/hub/backup-database.sh).</p><a className="btn btn-primary btn-sm" href={`${apiBase()}/export.csv?currency=${currency}`}>Download {currency} CSV</a>{status.data ? <p className="mt-3 text-xs text-muted">{status.data.accounts} accounts · {status.data.events} journal events · {status.data.imports} imports</p> : null}</Panel>
       <Panel title="Recent activity" subtitle="Audit log">{audit.isLoading ? <Spinner /> : <ul className="divide-y divide-line text-xs max-h-[28rem] overflow-auto">{(audit.data ?? []).map((a) => <li key={a.id} className="flex gap-2 py-1"><span className="text-faint whitespace-nowrap">{new Date(a.at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}</span><span className="font-medium">{a.action}</span><span className="text-muted truncate">{a.actor}</span></li>)}</ul>}</Panel>
-      <TransactionSheet open={false} onOpenChange={() => undefined} />
     </div>
   );
 }

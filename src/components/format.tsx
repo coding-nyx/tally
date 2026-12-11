@@ -1,5 +1,5 @@
 import { dateLabel, monthLabel } from "@/lib/core/dates";
-export const KIND_LABEL: Record<string, string> = { expense: "Expense", income: "Income", transfer: "Transfer", card_payment: "Card payment", loan_payment: "Loan EMI", loan_borrowing: "Borrowed", refund: "Refund", opening: "Opening balance", opening_correction: "Opening correction", reversal: "Reversal" };
+export const KIND_LABEL: Record<string, string> = { expense: "Expense", income: "Income", transfer: "Transfer", card_payment: "Card payment", loan_payment: "Loan EMI", loan_borrowing: "Borrowed", refund: "Refund", opening: "Opening balance", opening_correction: "Opening correction", reconciliation: "Reconciliation", reversal: "Reversal" };
 export const TYPE_LABEL: Record<string, string> = { bank: "Bank", cash: "Cash", credit_card: "Credit card", loan: "Loan", investment: "Investment" };
 export const HOLDING_LABEL: Record<string, string> = { mutual_fund: "Mutual fund", stock: "Stock", etf: "ETF", gold: "Gold", fixed_deposit: "Fixed deposit", recurring_deposit: "Recurring deposit", ppf: "PPF", epf: "EPF", nps: "NPS", bond: "Bond", crypto: "Crypto", real_estate: "Real estate", other: "Other" };
 export function fmtDate(date: string | null | undefined, withYear = false) { return date ? dateLabel(date, withYear) : "—"; }

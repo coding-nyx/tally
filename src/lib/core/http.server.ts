@@ -74,7 +74,17 @@ export async function handleApi(request: Request, env = process.env): Promise<Re
       const from = url.searchParams.get("from") ?? undefined, to = url.searchParams.get("to") ?? undefined, accountId = url.searchParams.get("accountId") ?? undefined;
       const rows = await withTx(owner, actor, (ctx) => listTransactions(ctx, currency, { from, to, accountId, limit: 500, offset: 0 }).then(async (first) => { const all = [...first.items]; let offset = 500; while (offset < first.total && offset < 50000) { const page = await listTransactions(ctx, currency, { from, to, accountId, limit: 500, offset }); all.push(...page.items); offset += 500; } return all; }), true);
       const lines = ["Date,Kind,Account,Counter account,Category,Payee,Note,Amount,Currency,Id"];
-      for (const t of rows.slice().reverse()) lines.push([t.date, t.kind, t.accountName ?? "", t.counterAccountName ?? "", t.categoryName ?? "", t.payee?.name ?? "", t.note, (["expense", "card_payment", "transfer", "loan_payment"].includes(t.kind) ? -t.amountMinor : t.amountMinor) / 100, currency, t.id].map((v) => csvCell(String(v))).join(","));
+      for (const t of rows.slice().reverse()) {
+        let signed = ["expense", "card_payment", "transfer", "loan_payment"].includes(t.kind) ? -t.amountMinor : t.amountMinor;
+        if (["reconciliation", "opening", "opening_correction"].includes(t.kind)) {
+          const p = t.postings.find((x) => x.accountId === t.accountId);
+          if (p) {
+            const liab = t.accountType === "credit_card" || t.accountType === "loan";
+            signed = (p.side === "debit") !== liab ? p.amountMinor : -p.amountMinor;
+          }
+        }
+        lines.push([t.date, t.kind, t.accountName ?? "", t.counterAccountName ?? "", t.categoryName ?? "", t.payee?.name ?? "", t.note, signed / 100, currency, t.id].map((v) => csvCell(String(v))).join(","));
+      }
       return new Response(`${"\ufeff"}${lines.join("\r\n")}\r\n`, { headers: { ...HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="tally-${currency}-${from ?? "all"}-${to ?? "all"}.csv"` } });
     }
     if (route === "v3/ai/chat" && request.method === "POST") {

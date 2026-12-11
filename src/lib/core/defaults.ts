@@ -29,6 +29,7 @@ export const DEFAULT_CATEGORIES: DefaultCategory[] = [
 ];
 export const UNCATEGORISED_EXPENSE = "expense:Uncategorised";
 export const OTHER_INCOME = "income:Other";
+export const UNCATEGORISED_CATEGORY_IDS = [UNCATEGORISED_EXPENSE, OTHER_INCOME] as const;
 export const SALARY_INCOME = "income:Pay";
 export const INTEREST_EXPENSE = "expense:Interest";
 export const FEES_EXPENSE = "expense:Fees";

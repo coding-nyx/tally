@@ -31,7 +31,7 @@ async function systemPrompt(owner: string, currency: Currency) {
   const lines = accounts.map((a: any) => `- ${a.name} (${a.type}, id ${a.id}): ${formatMoney(a.balanceMinor, currency)}${a.type === "investment" && a.marketValueMinor !== null ? `, market ${formatMoney(a.marketValueMinor, currency)}` : ""}`);
   return [
     `You are Tally, the user's personal finance assistant. Today is ${todayISO()} (financial year ${financialYear(todayISO())}). Currency: ${currency}. All amounts in tool calls are integer minor units (₹1 = 100). Format money for the user in rupees/dollars, not minor units.`,
-    "You have tools that read the user's full ledger: accounts, transactions, budgets, cards, loans, investments, imports, pay slips and tax. Use them rather than guessing. Prefer get_overview and get_spending_report for questions about totals; list_transactions with filters for specifics.",
+    "You have tools that read the user's full ledger: accounts, transactions, budgets, cards, loans, investments, imports, subscriptions, reconciliations, pay slips and tax. Use them rather than guessing. Prefer get_overview and get_spending_report for questions about totals; list_subscriptions for recurring subscription questions; diagnose_reconciliation when comparing real-world balances; list_transactions with filters for specifics.",
     "Debt on cards and loans is shown as a positive balance. Transfers and card payments are not spending. Expenses are negative for the person; refunds reduce spending.",
     "When the user asks to record or change something, call propose_changes with exact arguments (account ids, category ids, dates, minor units) so they can confirm. Never fabricate ids: look them up first. For dates like 'yesterday' compute the real date.",
     "Be concise and concrete. Use short tables or bullet lists for breakdowns. When data is missing (e.g. no opening balance), say so.",
@@ -102,7 +102,15 @@ export async function chat(owner: string, input: { conversationId?: string; mess
       try {
         if (call.function.name === "propose_changes") {
           const changes = Array.isArray(args.changes) ? args.changes.filter((c: any) => c && typeof c.op === "string" && ops[c.op] && ops[c.op].effect === "write") : [];
-          const validated = changes.map((c: any) => { const parsed = ops[c.op].input.safeParse(c.args ?? {}); return { op: c.op, args: parsed.success ? parsed.data : c.args, valid: parsed.success, error: parsed.success ? null : parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") }; });
+          const validated = changes.map((c: any) => {
+            const parsed = ops[c.op].input.safeParse(c.args ?? {});
+            if (!parsed.success) return { op: c.op, args: c.args, valid: false, error: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
+            const d: any = parsed.data;
+            if ((c.op === "create_transaction" && d.transaction?.kind === "loan_payment" && d.transaction?.emiMinor !== undefined) || (c.op === "update_transaction" && d.emiMinor !== undefined)) {
+              return { op: c.op, args: c.args, valid: false, error: "Estimated EMI auto-splits cannot be proposed by the assistant. Pass explicit principalMinor/interestMinor from the lender statement or ask the user to confirm in the EMI sheet." };
+            }
+            return { op: c.op, args: parsed.data, valid: true, error: null };
+          });
           const invalid = validated.filter((v: any) => !v.valid);
           if (invalid.length) { result = { accepted: false, errors: invalid.map((v: any) => `${v.op}: ${v.error}`) }; ok = false; }
           else {
