@@ -10,6 +10,7 @@ import { emiFor, amortisation, splitEmi, remainingSchedule, simulatePrepayment, 
 import { buildLoanProjection, buildCashProjection, expandRecurringFlows, buildInvestmentProjection, buildCardProjection, recurringTemplateAmountMinor } from "../projections.ts";
 import { detectSubscriptionCandidates, evaluateSubscriptionCycle, monthlyEquivalentMinor, annualEquivalentMinor } from "../subscriptions.ts";
 import { diagnoseDiscrepancies, cashEffectForAccount } from "../reconciliation.ts";
+import { evaluateMoneyFlow, buildMoneyFlowGraph, detectFlowSuggestions, type FlowEventSnapshot, type ResolvedFlowLink } from "../flows.ts";
 import { merchantKey, merchantTokens, tokenSimilarity } from "../text.ts";
 import { formatMoney, parseMoneyInput } from "../money.ts";
 import { addMonths, financialYear, financialYearRange, monthEnd } from "../dates.ts";
@@ -436,4 +437,202 @@ test("uncategorised defaults: includes expense:Uncategorised and income:Other, e
   assert.match(calls[0].sql, /p\.category_id = ANY\(\$3::text\[\]\)/);
   assert.doesNotMatch(calls[0].sql, /event_kind IN/);
   assert.doesNotMatch(calls[0].sql, /expense:Personal/);
+});
+
+function snap(overrides: Partial<FlowEventSnapshot> & { id: string; date: string; kind: string; amountMinor: number }): FlowEventSnapshot {
+  return {
+    note: "",
+    reversed: false,
+    payeeName: null,
+    accountId: null,
+    accountName: null,
+    accountType: null,
+    counterAccountId: null,
+    counterAccountName: null,
+    counterAccountType: null,
+    categoryId: null,
+    categoryName: null,
+    splits: [],
+    ...overrides,
+  };
+}
+
+function linkOf(
+  id: string,
+  role: ResolvedFlowLink["role"],
+  event: FlowEventSnapshot,
+  allocatedMinor: number | null = null,
+  parentLinkId: string | null = null,
+): ResolvedFlowLink {
+  return {
+    id,
+    flowId: "f1",
+    eventId: event.id,
+    parentLinkId,
+    role,
+    allocatedMinor,
+    effectiveMinor: allocatedMinor ?? event.amountMinor,
+    stepOrder: 0,
+    note: "",
+    event,
+  };
+}
+
+test("money flows: evaluateMoneyFlow handles investment splits, pass-through settlement, reimbursement, and reversals", () => {
+  // Multi-hop investment split: HDFC -> ICICI ₹1,00,000 -> Zerodha ₹60,000 + PPF ₹40,000
+  const invSrc = snap({ id: "e1", date: "2026-12-01", kind: "transfer", amountMinor: 100_000 });
+  const invDst1 = snap({ id: "e2", date: "2026-12-02", kind: "transfer", amountMinor: 60_000 });
+  const invDst2 = snap({ id: "e3", date: "2026-12-03", kind: "transfer", amountMinor: 40_000 });
+  const invSummary = evaluateMoneyFlow(
+    { kind: "investment_route", status: "open" },
+    [linkOf("l1", "source", invSrc), linkOf("l2", "destination", invDst1, null, "l1"), linkOf("l3", "destination", invDst2, null, "l1")],
+  );
+  assert.equal(invSummary.sourceMinor, 100_000);
+  assert.equal(invSummary.destinationMinor, 100_000);
+  assert.equal(invSummary.remainingMinor, 0);
+  assert.equal(invSummary.progressPct, 100);
+  assert.equal(invSummary.settlementDirection, "settled");
+  assert.equal(invSummary.hasReversedLinks, false);
+
+  // Dad pass-through partial return: +₹50k -> -₹30k => ₹20k to_return
+  const dadIn = snap({ id: "d1", date: "2026-12-01", kind: "income", amountMinor: 50_000, payeeName: "Dad" });
+  const dadRet1 = snap({ id: "d2", date: "2026-12-05", kind: "expense", amountMinor: 30_000, payeeName: "Dad" });
+  const dadRet2 = snap({ id: "d3", date: "2026-12-08", kind: "expense", amountMinor: 20_000, payeeName: "Dad" });
+  const partial = evaluateMoneyFlow(
+    { kind: "pass_through", status: "open" },
+    [linkOf("dl1", "source", dadIn), linkOf("dl2", "return", dadRet1, null, "dl1")],
+  );
+  assert.equal(partial.remainingMinor, 20_000);
+  assert.equal(partial.progressPct, 60);
+  assert.equal(partial.settlementDirection, "to_return");
+
+  const settled = evaluateMoneyFlow(
+    { kind: "pass_through", status: "settled" },
+    [linkOf("dl1", "source", dadIn), linkOf("dl2", "return", dadRet1, null, "dl1"), linkOf("dl3", "return", dadRet2, null, "dl1")],
+  );
+  assert.equal(settled.remainingMinor, 0);
+  assert.equal(settled.settlementDirection, "settled");
+
+  // Reimbursement: paid ₹12k upfront, got ₹4k back => ₹8k to_receive
+  const reimb = evaluateMoneyFlow(
+    { kind: "reimbursement", status: "open" },
+    [
+      linkOf("r1", "source", snap({ id: "re1", date: "2026-12-01", kind: "expense", amountMinor: 12_000 })),
+      linkOf("r2", "return", snap({ id: "re2", date: "2026-12-04", kind: "income", amountMinor: 4_000 }), null, "r1"),
+    ],
+  );
+  assert.equal(reimb.remainingMinor, 8_000);
+  assert.equal(reimb.settlementDirection, "to_receive");
+
+  // Reversed link is excluded from totals and flagged
+  const reversedEv = snap({ id: "rv1", date: "2026-12-05", kind: "expense", amountMinor: 30_000, reversed: true });
+  const withRev = evaluateMoneyFlow(
+    { kind: "pass_through", status: "open" },
+    [linkOf("dl1", "source", dadIn), linkOf("dl2", "return", reversedEv, null, "dl1")],
+  );
+  assert.equal(withRev.hasReversedLinks, true);
+  assert.equal(withRev.returnedMinor, 0);
+  assert.equal(withRev.remainingMinor, 50_000);
+  assert.equal(withRev.stepCount, 1);
+});
+
+test("money flows: buildMoneyFlowGraph routes inflows, expenses, investments, loan splits, and bi-directional internal transfers", () => {
+  const accounts = [
+    { id: "hdfc", name: "HDFC", type: "bank" },
+    { id: "icici", name: "ICICI", type: "bank" },
+    { id: "zerodha", name: "Zerodha", type: "investment" },
+    { id: "loan1", name: "Home Loan", type: "loan" },
+  ];
+  const categories = new Map([
+    ["income:Pay", { name: "Salary" }],
+    ["expense:Rent", { name: "Rent" }],
+    ["expense:Loan Interest", { name: "Loan Interest" }],
+  ]);
+  const events: FlowEventSnapshot[] = [
+    snap({ id: "ev1", date: "2026-12-01", kind: "income", amountMinor: 200_000, accountId: "hdfc", accountName: "HDFC", accountType: "bank", categoryId: "income:Pay", categoryName: "Salary" }),
+    snap({ id: "ev2", date: "2026-12-02", kind: "expense", amountMinor: 40_000, accountId: "hdfc", accountName: "HDFC", accountType: "bank", categoryId: "expense:Rent", categoryName: "Rent" }),
+    // Bi-directional internal transfers between HDFC and ICICI must not cycle or corrupt outer edges
+    snap({ id: "ev3", date: "2026-12-03", kind: "transfer", amountMinor: 100_000, accountId: "hdfc", accountName: "HDFC", accountType: "bank", counterAccountId: "icici", counterAccountName: "ICICI", counterAccountType: "bank" }),
+    snap({ id: "ev4", date: "2026-12-04", kind: "transfer", amountMinor: 20_000, accountId: "icici", accountName: "ICICI", accountType: "bank", counterAccountId: "hdfc", counterAccountName: "HDFC", counterAccountType: "bank" }),
+    // Investment transfer goes into Destination column
+    snap({ id: "ev5", date: "2026-12-05", kind: "transfer", amountMinor: 60_000, accountId: "icici", accountName: "ICICI", accountType: "bank", counterAccountId: "zerodha", counterAccountName: "Zerodha", counterAccountType: "investment" }),
+    // Loan payment splits principal to loan destination and interest to expense category
+    snap({
+      id: "ev6",
+      date: "2026-12-06",
+      kind: "loan_payment",
+      amountMinor: 30_000,
+      accountId: "hdfc",
+      accountName: "HDFC",
+      accountType: "bank",
+      counterAccountId: "loan1",
+      counterAccountName: "Home Loan",
+      counterAccountType: "loan",
+      splits: [
+        { categoryId: "loan:principal", amountMinor: 22_000, component: "principal" },
+        { categoryId: "expense:Loan Interest", categoryName: "Loan Interest", amountMinor: 8_000, component: "interest" },
+      ],
+    }),
+  ];
+
+  const graph = buildMoneyFlowGraph(events, accounts, categories, "2026-12-01", "2026-12-31");
+  assert.equal(graph.totals.inflowMinor, 200_000);
+  assert.equal(graph.totals.outflowMinor, 48_000); // 40k rent + 8k interest
+  assert.equal(graph.totals.internalTransferMinor, 120_000); // 100k + 20k
+  assert.equal(graph.totals.investmentContributionMinor, 60_000);
+  assert.equal(graph.totals.debtPaymentMinor, 22_000);
+  assert.equal(graph.totals.netRetainedMinor, 152_000);
+  assert.equal(graph.internalTransfers.length, 2);
+  assert.ok(graph.edges.some((e) => e.fromId === "acct:icici" && e.toId === "dst:acct:zerodha" && e.amountMinor === 60_000));
+  assert.ok(graph.edges.some((e) => e.fromId === "acct:hdfc" && e.toId === "dst:acct:loan1" && e.amountMinor === 22_000));
+  assert.ok(graph.edges.some((e) => e.fromId === "acct:hdfc" && e.toId === "dst:expense:Loan Interest" && e.amountMinor === 8_000));
+  const hdfcSum = graph.accountSummaries.find((a) => a.accountId === "hdfc")!;
+  // HDFC net: +200k inflow +20k internalIn -48k outflow -122k internalOut (100k + 22k loan principal) = +50k
+  assert.equal(hdfcSum.netMinor, 50_000);
+});
+
+test("money flows: detectFlowSuggestions finds investment splits, pass-throughs, reimbursements, and respects dismissals", () => {
+  const events: FlowEventSnapshot[] = [
+    // Multi-hop split investment route: HDFC -> ICICI ₹1L -> Zerodha ₹60k + PPF ₹40k
+    snap({ id: "t1", date: "2026-12-01", kind: "transfer", amountMinor: 100_000, accountId: "hdfc", accountName: "HDFC", accountType: "bank", counterAccountId: "icici", counterAccountName: "ICICI", counterAccountType: "bank" }),
+    snap({ id: "t2", date: "2026-12-02", kind: "transfer", amountMinor: 60_000, accountId: "icici", accountName: "ICICI", accountType: "bank", counterAccountId: "zerodha", counterAccountName: "Zerodha", counterAccountType: "investment" }),
+    snap({ id: "t3", date: "2026-12-03", kind: "transfer", amountMinor: 40_000, accountId: "icici", accountName: "ICICI", accountType: "bank", counterAccountId: "ppf", counterAccountName: "PPF", counterAccountType: "investment" }),
+    // Dad pass-through: +₹50k then -₹30k and -₹20k
+    snap({ id: "p1", date: "2026-12-02", kind: "income", amountMinor: 50_000, accountId: "hdfc", accountName: "HDFC", payeeName: "Dad", categoryId: "income:Other" }),
+    snap({ id: "p2", date: "2026-12-06", kind: "expense", amountMinor: 30_000, accountId: "hdfc", accountName: "HDFC", payeeName: "Dad", categoryId: "expense:Personal" }),
+    snap({ id: "p3", date: "2026-12-10", kind: "expense", amountMinor: 20_000, accountId: "hdfc", accountName: "HDFC", payeeName: "Dad", categoryId: "expense:Personal" }),
+    // Reimbursement: paid Office Travel ₹15k, got ₹15k back
+    snap({ id: "r1", date: "2026-12-01", kind: "expense", amountMinor: 15_000, accountId: "hdfc", accountName: "HDFC", payeeName: "Acme Travel", categoryId: "expense:Travel" }),
+    snap({ id: "r2", date: "2026-12-09", kind: "income", amountMinor: 15_000, accountId: "hdfc", accountName: "HDFC", payeeName: "Acme Travel", categoryId: "income:Other" }),
+  ];
+
+  const found = detectFlowSuggestions(events, new Set(), new Set());
+  assert.equal(found.length, 3);
+  const inv = found.find((s) => s.kind === "investment_route")!;
+  assert.ok(inv);
+  assert.equal(inv.links.length, 3);
+  assert.equal(inv.remainingMinor, 0);
+
+  const pt = found.find((s) => s.kind === "pass_through")!;
+  assert.ok(pt);
+  assert.equal(pt.counterparty, "Dad");
+  assert.equal(pt.excludeFromPnl, true);
+  assert.equal(pt.remainingMinor, 0);
+
+  const reimb = found.find((s) => s.kind === "reimbursement")!;
+  assert.ok(reimb);
+  assert.equal(reimb.counterparty, "Acme Travel");
+
+  // Dismissed suggestion and already-linked events are skipped
+  const filtered = detectFlowSuggestions(events, new Set(["t1"]), new Set([pt.key]));
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].kind, "reimbursement");
+});
+
+test("ops schemas: money flow inputs validate cleanly", () => {
+  const id1 = "11111111-1111-4111-8111-111111111111";
+  const id2 = "22222222-2222-4222-8222-222222222222";
+  assert.equal(ops.get_money_flow.input.safeParse({ from: "2026-12-01", to: "2026-12-31", excludePassThrough: true }).success, true);
+  assert.equal(ops.create_money_flow.input.safeParse({ title: "Dad transfer", kind: "pass_through", counterparty: "Dad", excludeFromPnl: true, links: [{ eventId: id1, role: "source" }, { eventId: id2, parentIndex: 0, role: "return", allocatedMinor: 30_000 }] }).success, true);
+  assert.equal(ops.add_money_flow_link.input.safeParse({ flowId: id1, eventId: id2, role: "destination", allocatedMinor: 0 }).success, false, "allocatedMinor must be positive");
 });

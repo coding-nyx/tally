@@ -2,7 +2,7 @@ import { createRootRoute, HeadContent, Link, Outlet, Scripts, useRouterState } f
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 import { useEffect, useState } from "react";
-import { LayoutDashboard, ArrowLeftRight, Landmark, TrendingUp, Upload, Receipt, Sparkles, Settings, Plus, Moon, Sun, Monitor, Menu, Repeat, Scale } from "lucide-react";
+import { LayoutDashboard, ArrowLeftRight, Landmark, TrendingUp, Upload, Receipt, Sparkles, Settings, Plus, Moon, Sun, Monitor, Menu, Repeat, Scale, GitBranch } from "lucide-react";
 import { queryClient } from "@/lib/api";
 import { usePrefs, setPrefs, applyTheme } from "@/lib/prefs";
 import { Button } from "@/components/ui/primitives";
@@ -36,6 +36,7 @@ const NAV = [
   { to: "/transactions", label: "Transactions", icon: ArrowLeftRight, group: "Overview" },
   { to: "/accounts", label: "Accounts", icon: Landmark, group: "Overview" },
   { to: "/investments", label: "Investments", icon: TrendingUp, group: "Overview" },
+  { to: "/flow", label: "Money flow", icon: GitBranch, group: "Overview" },
   { to: "/subscriptions", label: "Subscriptions", icon: Repeat, group: "Tools" },
   { to: "/reconcile", label: "Reconcile", icon: Scale, group: "Tools" },
   { to: "/import", label: "Import", icon: Upload, group: "Tools" },
@@ -124,7 +125,7 @@ function RootLayout() {
                 {NAV.slice(0, 2).map((n) => <Link key={n.to} to={n.to} className="nav-link" activeOptions={{ exact: n.to === "/" }}><n.icon className="size-5" />{n.label}</Link>)}
                 <button type="button" className="nav-link" onClick={() => setAddOpen(true)} aria-label="Add entry"><span className="grid size-9 place-items-center rounded-full bg-accent text-accent-fg -mt-4 shadow-lg"><Plus className="size-5" /></span>Add</button>
                 <Link to="/accounts" className="nav-link"><Landmark className="size-5" />Accounts</Link>
-                <button type="button" className="nav-link" data-status={["/assistant", "/settings", "/salary", "/investments", "/import", "/subscriptions", "/reconcile"].some((p) => pathname.startsWith(p)) ? "active" : undefined} onClick={() => setMoreOpen(true)}><Menu className="size-5" />More</button>
+                <button type="button" className="nav-link" data-status={["/assistant", "/settings", "/salary", "/investments", "/import", "/subscriptions", "/reconcile", "/flow"].some((p) => pathname.startsWith(p)) ? "active" : undefined} onClick={() => setMoreOpen(true)}><Menu className="size-5" />More</button>
               </nav>
               {moreOpen ? (
                 <div className="md:hidden fixed inset-0 z-40" onClick={() => setMoreOpen(false)}>

@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountsRouteImport } from './routes/accounts'
 import { Route as AssistantRouteImport } from './routes/assistant'
+import { Route as FlowRouteImport } from './routes/flow'
 import { Route as ImportRouteImport } from './routes/import'
 import { Route as InvestmentsRouteImport } from './routes/investments'
 import { Route as ReconcileRouteImport } from './routes/reconcile'
@@ -37,6 +38,11 @@ const AccountsRoute = AccountsRouteImport.update({
 const AssistantRoute = AssistantRouteImport.update({
   id: '/assistant',
   path: '/assistant',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FlowRoute = FlowRouteImport.update({
+  id: '/flow',
+  path: '/flow',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ImportRoute = ImportRouteImport.update({
@@ -99,6 +105,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/accounts': typeof AccountsRoute
   '/assistant': typeof AssistantRoute
+  '/flow': typeof FlowRoute
   '/import': typeof ImportRoute
   '/investments': typeof InvestmentsRoute
   '/reconcile': typeof ReconcileRoute
@@ -115,6 +122,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/accounts': typeof AccountsRoute
   '/assistant': typeof AssistantRoute
+  '/flow': typeof FlowRoute
   '/import': typeof ImportRoute
   '/investments': typeof InvestmentsRoute
   '/reconcile': typeof ReconcileRoute
@@ -132,6 +140,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/accounts': typeof AccountsRoute
   '/assistant': typeof AssistantRoute
+  '/flow': typeof FlowRoute
   '/import': typeof ImportRoute
   '/investments': typeof InvestmentsRoute
   '/reconcile': typeof ReconcileRoute
@@ -150,6 +159,7 @@ export interface FileRouteTypes {
     | '/'
     | '/accounts'
     | '/assistant'
+    | '/flow'
     | '/import'
     | '/investments'
     | '/reconcile'
@@ -166,6 +176,7 @@ export interface FileRouteTypes {
     | '/'
     | '/accounts'
     | '/assistant'
+    | '/flow'
     | '/import'
     | '/investments'
     | '/reconcile'
@@ -182,6 +193,7 @@ export interface FileRouteTypes {
     | '/'
     | '/accounts'
     | '/assistant'
+    | '/flow'
     | '/import'
     | '/investments'
     | '/reconcile'
@@ -199,6 +211,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountsRoute: typeof AccountsRoute
   AssistantRoute: typeof AssistantRoute
+  FlowRoute: typeof FlowRoute
   ImportRoute: typeof ImportRoute
   InvestmentsRoute: typeof InvestmentsRoute
   ReconcileRoute: typeof ReconcileRoute
@@ -233,6 +246,13 @@ declare module '@tanstack/react-router' {
       path: '/assistant'
       fullPath: '/assistant'
       preLoaderRoute: typeof AssistantRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/flow': {
+      id: '/flow'
+      path: '/flow'
+      fullPath: '/flow'
+      preLoaderRoute: typeof FlowRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/import': {
@@ -319,6 +339,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountsRoute: AccountsRoute,
   AssistantRoute: AssistantRoute,
+  FlowRoute: FlowRoute,
   ImportRoute: ImportRoute,
   InvestmentsRoute: InvestmentsRoute,
   ReconcileRoute: ReconcileRoute,

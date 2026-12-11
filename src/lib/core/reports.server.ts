@@ -8,6 +8,7 @@ import { cardStatus } from "./cards.server.ts";
 import { loanStatus } from "./loans.server.ts";
 import { recurringTemplateAmountMinor } from "./projections.ts";
 import { listSubscriptions } from "./subscriptions.server.ts";
+import { passThroughExclusions } from "./flows.server.ts";
 import { merchantKey } from "./text.ts";
 
 export type NetWorthOptions = { includeLoans?: boolean; includeCreditCards?: boolean };
@@ -94,16 +95,25 @@ export async function netWorthSeries(ctx: Ctx, currency: Currency, months = 12, 
 }
 export async function cashflowSeries(ctx: Ctx, currency: Currency, months = 12, now = new Date()): Promise<CashflowPoint[]> {
   const keys = lastNMonths(months, now);
+  const from = `${keys[0]}-01`;
+  const to = monthEnd(keys[keys.length - 1]);
   const r = await ctx.db.query(
     `SELECT to_char(e.effective_date,'YYYY-MM') AS month,
        sum(CASE WHEN p.role='income' THEN (CASE WHEN p.side='credit' THEN p.amount_minor ELSE -p.amount_minor END) ELSE 0 END) AS income,
        sum(CASE WHEN p.role='expense' THEN (CASE WHEN p.side='debit' THEN p.amount_minor ELSE -p.amount_minor END) ELSE 0 END) AS expense
      FROM tally_journal_postings p JOIN tally_journal_events e ON e.owner_id=p.owner_id AND e.currency=p.currency AND e.id=p.event_id
      WHERE p.owner_id=$1 AND p.currency=$2 AND p.role IN ('income','expense') AND e.effective_date BETWEEN $3 AND $4 GROUP BY 1`,
-    [ctx.owner, currency, `${keys[0]}-01`, monthEnd(keys[keys.length - 1])],
+    [ctx.owner, currency, from, to],
   );
+  const excl = await passThroughExclusions(ctx, currency, from, to);
   const map = new Map(r.rows.map((row) => [row.month, { income: num(row.income), expense: num(row.expense) }]));
-  return keys.map((month) => { const v = map.get(month) ?? { income: 0, expense: 0 }; return { month, incomeMinor: v.income, expenseMinor: v.expense, netMinor: v.income - v.expense }; });
+  return keys.map((month) => {
+    const v = map.get(month) ?? { income: 0, expense: 0 };
+    const ex = excl.byMonth.get(month);
+    const incomeMinor = Math.max(0, v.income - (ex?.incomeMinor ?? 0));
+    const expenseMinor = Math.max(0, v.expense - (ex?.expenseMinor ?? 0));
+    return { month, incomeMinor, expenseMinor, netMinor: incomeMinor - expenseMinor };
+  });
 }
 export async function spendingReport(ctx: Ctx, currency: Currency, from: string, to: string) {
   const byCategory = await ctx.db.query(
@@ -129,16 +139,31 @@ export async function spendingReport(ctx: Ctx, currency: Currency, from: string,
      WHERE a.owner_id=$1 AND a.currency=$2 AND e.effective_date BETWEEN $3 AND $4 AND e.event_kind IN ('expense','refund') GROUP BY 1,2,3 HAVING sum(CASE WHEN e.event_kind='expense' THEN p.amount_minor ELSE -p.amount_minor END)<>0 ORDER BY spent DESC`,
     [ctx.owner, currency, from, to],
   );
-  const expenses = byCategory.rows.filter((r) => r.role === "expense").map((r) => ({ categoryId: r.category_id, name: r.name ?? "Unknown", color: r.color, icon: r.icon, totalMinor: num(r.total), count: num(r.n) }));
-  const income = byCategory.rows.filter((r) => r.role === "income").map((r) => ({ categoryId: r.category_id, name: r.name ?? "Unknown", color: r.color, icon: r.icon, totalMinor: num(r.total), count: num(r.n) }));
+  const excl = await passThroughExclusions(ctx, currency, from, to);
+  const expenses = byCategory.rows
+    .filter((r) => r.role === "expense")
+    .map((r) => ({ categoryId: r.category_id, name: r.name ?? "Unknown", color: r.color, icon: r.icon, totalMinor: Math.max(0, num(r.total) - (excl.byCategory.get(`expense:${r.category_id}`) ?? 0)), count: num(r.n) }))
+    .filter((c) => c.totalMinor > 0)
+    .sort((a, b) => b.totalMinor - a.totalMinor);
+  const income = byCategory.rows
+    .filter((r) => r.role === "income")
+    .map((r) => ({ categoryId: r.category_id, name: r.name ?? "Unknown", color: r.color, icon: r.icon, totalMinor: Math.max(0, num(r.total) - (excl.byCategory.get(`income:${r.category_id}`) ?? 0)), count: num(r.n) }))
+    .filter((c) => c.totalMinor > 0)
+    .sort((a, b) => b.totalMinor - a.totalMinor);
   const expenseTotal = expenses.reduce((s, c) => s + c.totalMinor, 0);
   const incomeTotal = income.reduce((s, c) => s + c.totalMinor, 0);
+  const payees = byPayee.rows
+    .map((r) => ({ payeeId: r.id, name: r.name, totalMinor: Math.max(0, num(r.total) - (excl.byPayee.get(r.id) ?? 0)), count: num(r.n) }))
+    .filter((p) => p.totalMinor > 0)
+    .sort((a, b) => b.totalMinor - a.totalMinor);
   return {
     currency, from, to, expenseMinor: expenseTotal, incomeMinor: incomeTotal, netMinor: incomeTotal - expenseTotal,
+    excludedPassThroughIncomeMinor: excl.totalIncomeMinor,
+    excludedPassThroughExpenseMinor: excl.totalExpenseMinor,
     savingsRatePct: incomeTotal > 0 ? Math.round(((incomeTotal - expenseTotal) / incomeTotal) * 1000) / 10 : null,
     expenses: expenses.map((c) => ({ ...c, sharePct: expenseTotal ? Math.round((c.totalMinor / expenseTotal) * 1000) / 10 : 0 })),
     income,
-    payees: byPayee.rows.map((r) => ({ payeeId: r.id, name: r.name, totalMinor: num(r.total), count: num(r.n) })),
+    payees,
     accounts: byAccount.rows.map((r) => ({ accountId: r.id, name: r.name, type: r.type, spentMinor: num(r.spent) })),
   };
 }

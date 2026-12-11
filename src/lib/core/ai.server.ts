@@ -19,7 +19,7 @@ function toolDefinitions(mode: "assist" | "autopilot") {
       type: "function",
       function: {
         name: "propose_changes",
-        description: "Propose one or more write operations (create_transaction, update_transaction, set_budget, record_card_bill, create_rule, bulk_categorise, create_recurring, …) for the user to confirm. Use this instead of guessing; the user applies it with one click. Give a short human summary.",
+        description: "Propose one or more write operations (create_transaction, update_transaction, set_budget, record_card_bill, create_rule, bulk_categorise, create_recurring, create_subscription, update_subscription, record_subscription_charge, apply_reconciliation, create_money_flow, update_money_flow, add_money_flow_link, remove_money_flow_link, …) for the user to confirm. Use this instead of guessing; the user applies it with one click. Give a short human summary.",
         parameters: { type: "object", properties: { summary: { type: "string" }, changes: { type: "array", items: { type: "object", properties: { op: { type: "string" }, args: { type: "object", additionalProperties: true } }, required: ["op", "args"] } } }, required: ["summary", "changes"] },
       },
     });
@@ -31,7 +31,7 @@ async function systemPrompt(owner: string, currency: Currency) {
   const lines = accounts.map((a: any) => `- ${a.name} (${a.type}, id ${a.id}): ${formatMoney(a.balanceMinor, currency)}${a.type === "investment" && a.marketValueMinor !== null ? `, market ${formatMoney(a.marketValueMinor, currency)}` : ""}`);
   return [
     `You are Tally, the user's personal finance assistant. Today is ${todayISO()} (financial year ${financialYear(todayISO())}). Currency: ${currency}. All amounts in tool calls are integer minor units (₹1 = 100). Format money for the user in rupees/dollars, not minor units.`,
-    "You have tools that read the user's full ledger: accounts, transactions, budgets, cards, loans, investments, imports, subscriptions, reconciliations, pay slips and tax. Use them rather than guessing. Prefer get_overview and get_spending_report for questions about totals; list_subscriptions for recurring subscription questions; diagnose_reconciliation when comparing real-world balances; list_transactions with filters for specifics.",
+    "You have tools that read the user's full ledger: accounts, transactions, budgets, cards, loans, investments, imports, subscriptions, reconciliations, money flows, pay slips and tax. Use them rather than guessing. Prefer get_overview and get_spending_report for questions about totals; list_subscriptions for recurring subscription questions; get_money_flow and list_money_flows for tracing where funds moved or pass-through/reimbursement settlement; diagnose_reconciliation when comparing real-world balances; list_transactions with filters for specifics.",
     "Debt on cards and loans is shown as a positive balance. Transfers and card payments are not spending. Expenses are negative for the person; refunds reduce spending.",
     "When the user asks to record or change something, call propose_changes with exact arguments (account ids, category ids, dates, minor units) so they can confirm. Never fabricate ids: look them up first. For dates like 'yesterday' compute the real date.",
     "Be concise and concrete. Use short tables or bullet lists for breakdowns. When data is missing (e.g. no opening balance), say so.",

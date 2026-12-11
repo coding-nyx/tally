@@ -419,6 +419,10 @@ export async function updateTransaction(ctx: Ctx, currency: Currency, id: string
     const reversal = await reverseTransaction(ctx, currency, id, "Edited");
     const created = await createTransaction(ctx, currency, rebuilt, { source: latest.source, fingerprint: latest.fingerprint, importRowId: latest.importRowId });
     await ctx.db.query("UPDATE tally_import_rows SET event_id=$3 WHERE owner_id=$1 AND currency=$2 AND event_id=$4", [ctx.owner, currency, created.id, id]);
+    await ctx.db.query(
+      "UPDATE tally_money_flow_links SET event_id=$3, allocated_minor=CASE WHEN allocated_minor IS NOT NULL AND allocated_minor>$5 THEN $5 ELSE allocated_minor END WHERE owner_id=$1 AND currency=$2 AND event_id=$4",
+      [ctx.owner, currency, created.id, id, created.amountMinor],
+    );
     await audit(ctx, "transaction.edit", "event", id, { reversalId: reversal.id, replacementId: created.id });
     return created;
   }
