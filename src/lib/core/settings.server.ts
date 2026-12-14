@@ -7,6 +7,7 @@ import { requireCategory } from "./categories.server.ts";
 export type NetWorthSettings = {
   includeLoans: boolean;
   includeCreditCards: boolean;
+  includeInvestments: boolean;
 };
 export type Settings = {
   defaultCurrency: Currency;
@@ -22,7 +23,7 @@ const DEFAULTS: Omit<Settings, "ai"> & { ai: Omit<Settings["ai"], "hasKey"> } = 
   ai: { provider: "deepseek", baseUrl: "https://api.deepseek.com", model: "deepseek-chat", shareNotes: true },
   monthStartDay: 1,
   theme: "system",
-  netWorth: { includeLoans: false, includeCreditCards: true },
+  netWorth: { includeLoans: false, includeCreditCards: true, includeInvestments: true },
 };
 export async function getSetting<T>(ctx: Ctx, key: string): Promise<T | null> {
   const r = await ctx.db.query("SELECT value FROM tally_settings WHERE owner_id=$1 AND key=$2", [ctx.owner, key]);

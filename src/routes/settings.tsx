@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { z } from "zod";
-import { Trash2, Plus, Wand2 } from "lucide-react";
+import { Check, Copy, Trash2, Plus, Wand2 } from "lucide-react";
+import { toast } from "sonner";
 import { useOp, useAction, apiBase } from "@/lib/api";
 import { usePrefs, setPrefs } from "@/lib/prefs";
 import { Panel, Button, Field, Input, Select, Spinner, Pill, Segmented, Progress, PageHeader, Switch } from "@/components/ui/primitives";
@@ -29,6 +30,40 @@ function SettingsPage() {
     </div>
   );
 }
+function CopyCodeBlock({ label, value, pre }: { label: string; value: string; pre?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      toast.success(`Copied ${label}`);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast.error("Unable to copy to clipboard");
+    }
+  };
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <p className="font-mono-label text-[11px] font-medium text-muted">{label}</p>
+        <Button size="sm" variant="ghost" className="!min-h-6 !px-2 text-xs" onClick={() => void handleCopy()}>
+          {copied ? <Check className="size-3 text-income" /> : <Copy className="size-3" />}
+          {copied ? "Copied" : "Copy"}
+        </Button>
+      </div>
+      {pre ? (
+        <pre className="rounded-md border border-line bg-subtle p-3 font-mono text-xs whitespace-pre-wrap break-all leading-relaxed">
+          {value}
+        </pre>
+      ) : (
+        <code className="block rounded-md border border-line bg-subtle px-3 py-2 font-mono text-xs break-all">
+          {value}
+        </code>
+      )}
+    </div>
+  );
+}
+
 function General() {
   const { currency, theme } = usePrefs();
   const settings = useOp<any>("get_settings", {});
@@ -39,11 +74,35 @@ function General() {
   const g = settings.data?.savingsGoal?.[currency];
   const includeLoans = settings.data?.netWorth?.includeLoans ?? false;
   const includeCreditCards = settings.data?.netWorth?.includeCreditCards ?? true;
+  const includeInvestments = settings.data?.netWorth?.includeInvestments ?? true;
   return (
-    <div className="grid gap-4 md:grid-cols-2">
+    <div className="grid gap-4 md:grid-cols-2 items-start">
       <Panel title="Display">
-        <Field label="Theme"><Segmented value={theme} onChange={(v) => setPrefs({ theme: v })} options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} /></Field>
-        <Field label="Default currency" className="mt-3" hint="Each currency keeps its own accounts and entries."><Segmented value={settings.data?.defaultCurrency ?? "INR"} onChange={(v) => { save.mutate({ defaultCurrency: v }); setPrefs({ currency: v }); }} options={[{ value: "INR", label: "INR ₹" }, { value: "USD", label: "USD $" }]} /></Field>
+        <Field label="Appearance">
+          <Segmented
+            value={theme}
+            onChange={(v) => setPrefs({ theme: v })}
+            options={[
+              { value: "system", label: "System" },
+              { value: "light", label: "Paper" },
+              { value: "dark", label: "Obsidian" },
+              { value: "oled", label: "OLED" },
+            ]}
+          />
+        </Field>
+        <Field label="Default currency" className="mt-4" hint="Each currency keeps its own accounts and entries.">
+          <Segmented
+            value={settings.data?.defaultCurrency ?? "INR"}
+            onChange={(v) => {
+              save.mutate({ defaultCurrency: v });
+              setPrefs({ currency: v });
+            }}
+            options={[
+              { value: "INR", label: "INR ₹" },
+              { value: "USD", label: "USD $" },
+            ]}
+          />
+        </Field>
       </Panel>
       <Panel title={`Monthly savings goal (${currency})`} subtitle="Shown on the home page against this month's net.">
         <form className="grid grid-cols-2 gap-3" onSubmit={(e) => { e.preventDefault(); goal.mutate({ currency, name: goalName ?? g?.name ?? "Savings", targetMinor: parseMoneyInput(goalTarget ?? (g ? minorToInput(g.targetMinor) : "0")) ?? 0 }); }}>
@@ -52,9 +111,21 @@ function General() {
           <div className="col-span-2"><Button type="submit" variant="primary" size="sm" loading={goal.isPending}>Save goal</Button></div>
         </form>
       </Panel>
-      <Panel title="Net worth" subtitle="Choose which debts are subtracted from your displayed net worth and net worth history." className="md:col-span-2">
+      <Panel title="Net worth" subtitle="Choose which investments and debts are included in your displayed net worth and net worth history." className="md:col-span-2">
         <div className="divide-y divide-line">
           <div className="flex items-center justify-between gap-4 py-3 first:pt-0">
+            <div>
+              <p className="text-sm font-medium text-ink">Include investments</p>
+              <p className="text-xs text-muted">Include investment accounts (FD, gold, mutual funds, stocks, etc.) in net worth and total assets (on by default).</p>
+            </div>
+            <Switch
+              label="Include investments in net worth"
+              checked={includeInvestments}
+              disabled={save.isPending}
+              onCheckedChange={(v) => save.mutate({ netWorth: { includeInvestments: v } })}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 py-3">
             <div>
               <p className="text-sm font-medium text-ink">Include loans</p>
               <p className="text-xs text-muted">Subtract outstanding loan balances from net worth and liabilities (off by default).</p>
@@ -208,17 +279,39 @@ function Connect() {
   const [origin, setOrigin] = useState("");
   useEffect(() => { setOrigin(window.location.origin); }, []);
   const base = `${origin || "https://<host>"}${import.meta.env.BASE_URL}`.replace(/\/+$/, "");
+  const stdioJson = JSON.stringify(
+    {
+      mcpServers: {
+        tally: {
+          command: "node",
+          args: ["--experimental-strip-types", "/path/to/tally/scripts/tally-mcp.ts"],
+          env: { TALLY_URL: base },
+        },
+      },
+    },
+    null,
+    2,
+  );
+  const restExamples = `GET  ${base}/api/v3/ops            # discovery with JSON schemas\nPOST ${base}/api/v3/op/<name>      # body = arguments\nPOST ${base}/api/v3/files?currency=INR   # raw upload → fileId\nGET  ${base}/api/v3/export.csv?currency=INR&from=2026-01-01`;
   return (
-    <div className="grid gap-4 md:grid-cols-2">
+    <div className="grid gap-4 md:grid-cols-2 items-start">
       <Panel title="MCP server" subtitle="Streamable HTTP, served by this app. Works from any device on your tailnet.">
-        <p className="text-sm">Endpoint</p><code className="block rounded bg-surface-2 px-2 py-1 text-xs break-all">{base}/api/mcp</code>
-        <p className="mt-3 text-sm">Claude Code</p><pre className="rounded bg-surface-2 p-2 text-xs overflow-auto">{`claude mcp add --transport http tally ${base}/api/mcp`}</pre>
-        <p className="mt-3 text-sm">Clients without HTTP support (stdio relay from a checkout)</p><pre className="rounded bg-surface-2 p-2 text-xs overflow-auto">{JSON.stringify({ mcpServers: { tally: { command: "node", args: ["--experimental-strip-types", "/path/to/tally/scripts/tally-mcp.ts"], env: { TALLY_URL: base } } } }, null, 2)}</pre>
-        <p className="mt-3 text-xs text-muted">Every operation in the app is a tool (prefixed <code>tally_</code>). Outside the tailnet, set TALLY_ACCESS_TOKENS on the server and send <code>Authorization: Bearer …</code>.</p>
+        <div className="flex flex-col gap-3.5 text-sm">
+          <CopyCodeBlock label="Endpoint" value={`${base}/api/mcp`} />
+          <CopyCodeBlock label="Claude Code" value={`claude mcp add --transport http tally ${base}/api/mcp`} pre />
+          <CopyCodeBlock label="Stdio relay (desktop clients)" value={stdioJson} pre />
+          <p className="text-xs text-muted">
+            Every operation in the app is a tool (prefixed <code className="font-mono">tally_</code>). Outside the tailnet, set <code className="font-mono">TALLY_ACCESS_TOKENS</code> on the server and send <code className="font-mono">Authorization: Bearer …</code>.
+          </p>
+        </div>
       </Panel>
       <Panel title="REST API" subtitle="Same operations over JSON.">
-        <pre className="rounded bg-surface-2 p-2 text-xs overflow-auto">{`GET  ${base}/api/v3/ops            # discovery with JSON schemas\nPOST ${base}/api/v3/op/<name>      # body = arguments\nPOST ${base}/api/v3/files?currency=INR   # raw upload → fileId\nGET  ${base}/api/v3/export.csv?currency=INR&from=2026-01-01`}</pre>
-        <p className="mt-2 text-xs text-muted">Send <code>x-tally-request: 1</code> on writes from a browser; an <code>Idempotency-Key</code> header makes retries safe.</p>
+        <div className="flex flex-col gap-3">
+          <CopyCodeBlock label="Endpoints" value={restExamples} pre />
+          <p className="text-xs text-muted">
+            Send <code className="font-mono">x-tally-request: 1</code> on writes from a browser; an <code className="font-mono">Idempotency-Key</code> header makes retries safe.
+          </p>
+        </div>
       </Panel>
     </div>
   );
@@ -228,9 +321,29 @@ function Data() {
   const audit = useOp<any[]>("list_audit", { limit: 100 });
   const status = useOp<any>("get_status", {});
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      <Panel title="Export"><p className="text-sm text-muted mb-3">All entries for the selected currency as CSV. PostgreSQL backups remain the full-fidelity copy (see deploy/hub/backup-database.sh).</p><a className="btn btn-primary btn-sm" href={`${apiBase()}/export.csv?currency=${currency}`}>Download {currency} CSV</a>{status.data ? <p className="mt-3 text-xs text-muted">{status.data.accounts} accounts · {status.data.events} journal events · {status.data.imports} imports</p> : null}</Panel>
-      <Panel title="Recent activity" subtitle="Audit log">{audit.isLoading ? <Spinner /> : <ul className="divide-y divide-line text-xs max-h-[28rem] overflow-auto">{(audit.data ?? []).map((a) => <li key={a.id} className="flex gap-2 py-1"><span className="text-faint whitespace-nowrap">{new Date(a.at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}</span><span className="font-medium">{a.action}</span><span className="text-muted truncate">{a.actor}</span></li>)}</ul>}</Panel>
+    <div className="grid gap-4 md:grid-cols-2 items-start">
+      <Panel title="Export" subtitle="CSV export for the active currency.">
+        <p className="text-sm text-muted mb-3">All entries for the selected currency as CSV. PostgreSQL backups remain the full-fidelity copy (see <code className="font-mono text-xs">deploy/hub/backup-database.sh</code>).</p>
+        <a className="btn btn-primary btn-sm" href={`${apiBase()}/export.csv?currency=${currency}`}>Download {currency} CSV</a>
+        {status.data ? <p className="mt-3 font-mono-tabular text-xs text-muted">{status.data.accounts} accounts · {status.data.events} journal events · {status.data.imports} imports</p> : null}
+      </Panel>
+      <Panel title="Recent activity" subtitle="Audit log">
+        {audit.isLoading ? (
+          <Spinner />
+        ) : (
+          <ul className="divide-y divide-line text-xs max-h-[28rem] overflow-auto">
+            {(audit.data ?? []).map((a) => (
+              <li key={a.id} className="grid grid-cols-[1fr_auto_auto] items-center gap-3 py-1.5">
+                <span className="font-medium text-ink truncate">{a.action}</span>
+                <span className="text-muted truncate max-w-28">{a.actor}</span>
+                <span className="font-mono-tabular text-faint whitespace-nowrap">
+                  {new Date(a.at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
     </div>
   );
 }

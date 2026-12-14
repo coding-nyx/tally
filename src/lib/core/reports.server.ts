@@ -11,31 +11,35 @@ import { listSubscriptions } from "./subscriptions.server.ts";
 import { passThroughExclusions } from "./flows.server.ts";
 import { merchantKey } from "./text.ts";
 
-export type NetWorthOptions = { includeLoans?: boolean; includeCreditCards?: boolean };
+export type NetWorthOptions = { includeLoans?: boolean; includeCreditCards?: boolean; includeInvestments?: boolean };
 export type NetWorthPoint = { month: string; assetsMinor: number; liabilitiesMinor: number; investmentsMinor: number; cardsMinor: number; loansMinor: number; netMinor: number };
 export type CashflowPoint = { month: string; incomeMinor: number; expenseMinor: number; netMinor: number };
 
 export function netWorthOf(accounts: AccountView[], opts: NetWorthOptions = {}) {
   const includeLoans = opts.includeLoans ?? false;
   const includeCreditCards = opts.includeCreditCards ?? true;
+  const includeInvestments = opts.includeInvestments ?? true;
   const live = accounts.filter((a) => !a.archived && a.includeInNetWorth !== false);
   const cash = live.filter((a) => a.type === "bank" || a.type === "cash").reduce((s, a) => s + a.balanceMinor, 0);
   const investments = live.filter((a) => a.type === "investment").reduce((s, a) => s + (a.marketValueMinor ?? a.balanceMinor), 0);
   const cards = live.filter((a) => a.type === "credit_card").reduce((s, a) => s + a.balanceMinor, 0);
   const loans = live.filter((a) => a.type === "loan").reduce((s, a) => s + a.balanceMinor, 0);
+  const includedInvestments = includeInvestments ? investments : 0;
   const includedCards = includeCreditCards ? cards : 0;
   const includedLoans = includeLoans ? loans : 0;
-  const assetsMinor = cash + investments;
+  const assetsMinor = cash + includedInvestments;
   const liabilitiesMinor = includedCards + includedLoans;
   return {
     cashMinor: cash,
     investmentsMinor: investments,
+    includedInvestmentsMinor: includedInvestments,
     cardsMinor: cards,
     loansMinor: loans,
     includedCardsMinor: includedCards,
     includedLoansMinor: includedLoans,
     includeLoans,
     includeCreditCards,
+    includeInvestments,
     assetsMinor,
     liabilitiesMinor,
     netMinor: assetsMinor - liabilitiesMinor,
@@ -43,9 +47,15 @@ export function netWorthOf(accounts: AccountView[], opts: NetWorthOptions = {}) 
 }
 /** Month-end net worth for the last N months from one aggregate query plus valuations. */
 export async function netWorthSeries(ctx: Ctx, currency: Currency, months = 12, now = new Date(), opts?: NetWorthOptions): Promise<NetWorthPoint[]> {
-  const settings = opts?.includeLoans === undefined || opts?.includeCreditCards === undefined ? await getSettings(ctx) : null;
+  const settings =
+    opts?.includeLoans === undefined ||
+    opts?.includeCreditCards === undefined ||
+    opts?.includeInvestments === undefined
+      ? await getSettings(ctx)
+      : null;
   const includeLoans = opts?.includeLoans ?? settings!.netWorth.includeLoans;
   const includeCreditCards = opts?.includeCreditCards ?? settings!.netWorth.includeCreditCards;
+  const includeInvestments = opts?.includeInvestments ?? settings!.netWorth.includeInvestments;
   const keys = lastNMonths(months, now);
   const accounts = await listAccounts(ctx, currency, { includeArchived: true });
   const include = new Map(accounts.filter((a) => a.includeInNetWorth !== false).map((a) => [a.id, a]));
@@ -88,8 +98,9 @@ export async function netWorthSeries(ctx: Ctx, currency: Currency, months = 12, 
       else if (account.type === "loan") loans += bal;
       else if (account.type === "investment") investments += valuedAccounts.has(id) ? (marketByAccount.get(id) ?? 0) : bal;
     }
+    const assetsMinor = cash + (includeInvestments ? investments : 0);
     const liabilitiesMinor = (includeCreditCards ? cards : 0) + (includeLoans ? loans : 0);
-    points.push({ month, assetsMinor: cash + investments, liabilitiesMinor, investmentsMinor: investments, cardsMinor: cards, loansMinor: loans, netMinor: cash + investments - liabilitiesMinor });
+    points.push({ month, assetsMinor, liabilitiesMinor, investmentsMinor: investments, cardsMinor: cards, loansMinor: loans, netMinor: assetsMinor - liabilitiesMinor });
   }
   return points;
 }
@@ -239,6 +250,7 @@ export async function overview(ctx: Ctx, currency: Currency, month = monthKey(),
   const nwOpts: NetWorthOptions = {
     includeLoans: opts?.includeLoans ?? settings.netWorth.includeLoans,
     includeCreditCards: opts?.includeCreditCards ?? settings.netWorth.includeCreditCards,
+    includeInvestments: opts?.includeInvestments ?? settings.netWorth.includeInvestments,
   };
   const nw = netWorthOf(accounts, nwOpts);
   const series = await netWorthSeries(ctx, currency, 12, new Date(), nwOpts);

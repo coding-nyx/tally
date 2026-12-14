@@ -35,21 +35,32 @@ function HomePage() {
   const assetShare = grossTotal > 0 ? Math.round((nw.assetsMinor / grossTotal) * 100) : 100;
   const includeLoans = nw.includeLoans ?? false;
   const includeCreditCards = nw.includeCreditCards ?? true;
-  const seriesSubtitle =
-    !includeLoans && !includeCreditCards
-      ? "Excluding loans & card debt · investments at latest valuation"
-      : !includeLoans
-        ? "Excluding loans · investments at latest valuation"
-        : !includeCreditCards
-          ? "Excluding card debt · investments at latest valuation"
-          : "Month-end balances with investments at latest valuation";
+  const includeInvestments = nw.includeInvestments ?? true;
+  const excludedParts = [
+    !includeInvestments && "investments",
+    !includeLoans && "loans",
+    !includeCreditCards && "card debt",
+  ].filter(Boolean) as string[];
+  const excludedText =
+    excludedParts.length === 1
+      ? excludedParts[0]
+      : excludedParts.length === 2
+        ? `${excludedParts[0]} & ${excludedParts[1]}`
+        : excludedParts.length === 3
+          ? `${excludedParts[0]}, ${excludedParts[1]} & ${excludedParts[2]}`
+          : "";
+  const seriesSubtitle = excludedParts.length
+    ? includeInvestments
+      ? `Excluding ${excludedText} · investments at latest valuation`
+      : `Excluding ${excludedText} · month-end cash balances`
+    : "Month-end balances with investments at latest valuation";
 
   return (
-    <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+    <div className="flex flex-col gap-6">
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-muted">Net worth</p>
+            <p className="font-mono-label text-[11px] font-medium text-faint">Net worth</p>
             <Pill tone="accent">{currency}</Pill>
             {nw.changeMinor !== null ? (
               <Pill tone={nw.changeMinor >= 0 ? "income" : "expense"}>
@@ -62,16 +73,25 @@ function HomePage() {
           </h1>
           {grossTotal > 0 ? (
             <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-              <span>Assets <strong className="text-ink tabular-nums">{formatMoney(nw.assetsMinor, currency, { compact: true })}</strong></span>
+              <span>Assets <strong className="text-ink tabular-nums" data-private-amount>{formatMoney(nw.assetsMinor, currency, { compact: true })}</strong></span>
               <span className="h-1.5 w-24 overflow-hidden rounded-full bg-expense/25 hidden sm:inline-flex">
                 <span className="h-full bg-income" style={{ width: `${assetShare}%` }} />
               </span>
-              <span>Liabilities <strong className="text-expense tabular-nums">{formatMoney(nw.liabilitiesMinor, currency, { compact: true })}</strong></span>
+              <span>Liabilities <strong className="text-expense tabular-nums" data-private-amount>{formatMoney(nw.liabilitiesMinor, currency, { compact: true })}</strong></span>
             </div>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface px-3.5 py-2 text-xs shadow-[var(--shadow-panel)]">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">Include</span>
+        <div className="flex flex-wrap items-center gap-3 rounded-[var(--radius-lg)] border border-line bg-surface px-3.5 py-2 text-xs">
+          <span className="font-mono-label text-[11px] font-medium text-muted">Include</span>
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <Switch
+              label="Include investments in net worth"
+              checked={includeInvestments}
+              disabled={saveSettings.isPending}
+              onCheckedChange={(v) => saveSettings.mutate({ netWorth: { includeInvestments: v } })}
+            />
+            <span className={includeInvestments ? "font-medium text-ink" : "text-muted"}>Investments</span>
+          </label>
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <Switch
               label="Include card debt in net worth"
@@ -97,7 +117,11 @@ function HomePage() {
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Cash & bank" value={formatMoney(nw.cashMinor, currency, { compact: true })} />
-        <Stat label="Investments" value={formatMoney(nw.investmentsMinor, currency, { compact: true })} />
+        <Stat
+          label="Investments"
+          value={formatMoney(nw.investmentsMinor, currency, { compact: true })}
+          sub={!includeInvestments ? "Excluded from net worth" : undefined}
+        />
         <Stat
           label="Card debt"
           value={formatMoney(nw.cardsMinor, currency, { compact: true })}
@@ -113,13 +137,21 @@ function HomePage() {
       </div>
 
       {o.attention.length ? (
-        <div className="rounded-xl border border-amber-500/35 bg-amber-500/8 px-4 py-3">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300 mb-1.5">Needs attention</p>
-          <ul className="flex flex-col divide-y divide-amber-500/15">
+        <div
+          className="rounded-[var(--radius-lg)] border px-4 py-3.5"
+          style={{
+            backgroundColor: "var(--accent-lock-container)",
+            borderColor: "var(--accent-lock-border)",
+          }}
+        >
+          <p className="font-mono-label text-[11px] font-semibold mb-1.5" style={{ color: "var(--accent-lock)" }}>
+            Needs attention
+          </p>
+          <ul className="flex flex-col divide-y divide-line/60">
             {o.attention.map((a: any, i: number) => (
               <li key={i} className="py-1.5 first:pt-0 last:pb-0">
-                <Link to={a.href as any} className="flex items-center gap-2 text-sm hover:underline">
-                  <AlertCircle className="size-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <Link to={a.href as any} className="flex items-center gap-2 text-sm text-ink hover:underline">
+                  <AlertCircle className="size-4 shrink-0" style={{ color: "var(--accent-lock)" }} />
                   <span className="flex-1">{a.label}</span>
                   <ArrowRight className="size-3.5 text-faint shrink-0" />
                 </Link>

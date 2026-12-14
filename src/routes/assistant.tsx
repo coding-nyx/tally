@@ -108,9 +108,9 @@ function AssistantPage() {
   );
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[15rem_1fr] h-[calc(100dvh-9.5rem)] md:h-[calc(100dvh-4.5rem)]">
-      <aside className="hidden lg:flex flex-col gap-2.5 min-h-0">
-        <Button variant="primary" size="sm" onClick={startNewChat}>
+    <div className="grid gap-5 lg:grid-cols-[15rem_1fr] h-[calc(100dvh-11rem)] lg:h-[calc(100dvh-4.5rem)]">
+      <aside className="hidden lg:flex flex-col gap-2.5 min-h-0 border-r border-line pr-4">
+        <Button variant="outline" size="sm" onClick={startNewChat}>
           <Sparkles className="size-4" /> New chat
         </Button>
         <div className="flex-1 overflow-auto pr-1">{threadList}</div>
@@ -120,14 +120,20 @@ function AssistantPage() {
           <Button size="sm" variant="outline" onClick={() => setHistoryOpen(true)}>
             <History className="size-4" /> Chats{convos.data?.length ? ` (${convos.data.length})` : ""}
           </Button>
-          <Button size="sm" variant="primary" onClick={startNewChat}>
+          <Button size="sm" variant="outline" onClick={startNewChat}>
             <Sparkles className="size-4" /> New chat
           </Button>
         </div>
         {!configured && settings.data ? (
-          <div className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+          <div
+            className="mb-3 rounded-[var(--radius-lg)] border p-3.5 text-sm"
+            style={{
+              backgroundColor: "var(--accent-lock-container)",
+              borderColor: "var(--accent-lock-border)",
+            }}
+          >
             No AI key yet. Add your DeepSeek (or any OpenAI-compatible) key in{" "}
-            <Link to="/settings" search={{ tab: "assistant" }} className="underline">
+            <Link to="/settings" search={{ tab: "assistant" }} className="underline text-accent">
               Settings → Assistant
             </Link>
             . Until then the assistant cannot answer.
@@ -172,14 +178,14 @@ function AssistantPage() {
         <form className="mt-3 pt-3 border-t border-line flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); void send(draft); }}>
           <Textarea
             rows={1}
-            className="min-h-11 flex-1"
+            className="h-11 min-h-11 max-h-32 resize-none flex-1 py-2.5"
             placeholder={configured ? "Ask or tell Tally something…" : "Add an API key in Settings first"}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(draft); } }}
             disabled={!configured || busy}
           />
-          <Button type="submit" variant="primary" size="icon" aria-label="Send" loading={busy} disabled={!configured || !draft.trim()}>
+          <Button type="submit" variant="primary" size="icon" className="h-11 w-11 shrink-0" aria-label="Send" loading={busy} disabled={!configured || !draft.trim()}>
             <Send className="size-4" />
           </Button>
         </form>

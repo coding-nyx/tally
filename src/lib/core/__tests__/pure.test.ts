@@ -240,11 +240,11 @@ test("projections: loan, cash, investment and card curves", () => {
   assert.equal(cardProj.points[3].benchmarkMinor, 200000);
 });
 
-test("netWorthOf: loans excluded by default, card debt included by default, both separately toggleable", () => {
+test("netWorthOf: loans excluded by default, card debt & investments included by default, all separately toggleable", () => {
   const accounts = [
     { id: "b1", currency: "INR", type: "bank", name: "HDFC", archived: false, createdAt: 1, balanceMinor: 100_000, openingKnown: true, lastActivity: null, marketValueMinor: null, liability: false },
     { id: "c1", currency: "INR", type: "cash", name: "Wallet", archived: false, createdAt: 1, balanceMinor: 20_000, openingKnown: true, lastActivity: null, marketValueMinor: null, liability: false },
-    { id: "i1", currency: "INR", type: "investment", name: "MF", archived: false, createdAt: 1, balanceMinor: 50_000, openingKnown: true, lastActivity: null, marketValueMinor: 80_000, liability: false },
+    { id: "i1", currency: "INR", type: "investment", name: "FD & Gold", archived: false, createdAt: 1, balanceMinor: 50_000, openingKnown: true, lastActivity: null, marketValueMinor: 80_000, liability: false },
     { id: "cc1", currency: "INR", type: "credit_card", name: "Card", archived: false, createdAt: 1, balanceMinor: 30_000, openingKnown: true, lastActivity: null, marketValueMinor: null, liability: true },
     { id: "l1", currency: "INR", type: "loan", name: "Home Loan", archived: false, createdAt: 1, balanceMinor: 500_000, openingKnown: true, lastActivity: null, marketValueMinor: null, liability: true },
     { id: "l2", currency: "INR", type: "loan", name: "Archived Loan", archived: true, createdAt: 1, balanceMinor: 999_000, openingKnown: true, lastActivity: null, marketValueMinor: null, liability: true },
@@ -254,11 +254,22 @@ test("netWorthOf: loans excluded by default, card debt included by default, both
   const def = netWorthOf(accounts);
   assert.equal(def.includeLoans, false);
   assert.equal(def.includeCreditCards, true);
+  assert.equal(def.includeInvestments, true);
+  assert.equal(def.investmentsMinor, 80_000);
+  assert.equal(def.includedInvestmentsMinor, 80_000);
   assert.equal(def.assetsMinor, 200_000);
   assert.equal(def.cardsMinor, 30_000);
   assert.equal(def.loansMinor, 500_000);
   assert.equal(def.liabilitiesMinor, 30_000);
   assert.equal(def.netMinor, 170_000);
+
+  const noInvestments = netWorthOf(accounts, { includeInvestments: false });
+  assert.equal(noInvestments.includeInvestments, false);
+  assert.equal(noInvestments.investmentsMinor, 80_000);
+  assert.equal(noInvestments.includedInvestmentsMinor, 0);
+  assert.equal(noInvestments.assetsMinor, 120_000);
+  assert.equal(noInvestments.liabilitiesMinor, 30_000);
+  assert.equal(noInvestments.netMinor, 90_000);
 
   const bothOn = netWorthOf(accounts, { includeLoans: true, includeCreditCards: true });
   assert.equal(bothOn.liabilitiesMinor, 530_000);
@@ -268,6 +279,11 @@ test("netWorthOf: loans excluded by default, card debt included by default, both
   assert.equal(bothOff.liabilitiesMinor, 0);
   assert.equal(bothOff.netMinor, 200_000);
 
+  const cashOnly = netWorthOf(accounts, { includeLoans: false, includeCreditCards: false, includeInvestments: false });
+  assert.equal(cashOnly.assetsMinor, 120_000);
+  assert.equal(cashOnly.liabilitiesMinor, 0);
+  assert.equal(cashOnly.netMinor, 120_000);
+
   const loansOnly = netWorthOf(accounts, { includeLoans: true, includeCreditCards: false });
   assert.equal(loansOnly.liabilitiesMinor, 500_000);
   assert.equal(loansOnly.netMinor, -300_000);
@@ -276,6 +292,9 @@ test("netWorthOf: loans excluded by default, card debt included by default, both
 test("ops schemas: netWorth settings and replacement-aware EMI preview", () => {
   assert.equal(ops.update_settings.input.safeParse({ netWorth: { includeLoans: true } }).success, true);
   assert.equal(ops.update_settings.input.safeParse({ netWorth: { includeCreditCards: false } }).success, true);
+  assert.equal(ops.update_settings.input.safeParse({ netWorth: { includeInvestments: false } }).success, true);
+  assert.equal(ops.get_overview.input.safeParse({ currency: "INR", includeInvestments: false }).success, true);
+  assert.equal(ops.get_net_worth_series.input.safeParse({ currency: "INR", includeInvestments: false }).success, true);
   assert.equal(ops.preview_loan_payment.input.safeParse({ accountId: "11111111-1111-4111-8111-111111111111", date: "2026-03-31", emiMinor: 10000, replacesEventId: "22222222-2222-4222-8222-222222222222" }).success, true);
   assert.equal(ops.create_subscription.input.safeParse({ name: "Netflix", amountMinor: 64900, frequency: "monthly", nextBillingDate: "2026-12-15" }).success, true);
   assert.equal(ops.diagnose_reconciliation.input.safeParse({ balances: [{ accountId: "11111111-1111-4111-8111-111111111111", actualBalanceMinor: 50000 }] }).success, true);

@@ -25,7 +25,7 @@ try {
 process.env.TALLY_AGENT_DATABASE_URL = testUrl;
 const { runOp } = await import("../../ops.ts");
 
-test("net worth settings default to loans off and card debt on, toggle independently, and drive overview & history", async () => {
+test("net worth settings default to loans off and card debt & investments on, toggle independently, and drive overview & history", async () => {
   const owner = `nw-toggles-${randomUUID()}`;
   const call = <T = any>(name: string, args: Record<string, unknown> = {}) => runOp(name, { currency: "INR", ...args }, { owner, actor: "test" }) as Promise<T>;
 
@@ -34,51 +34,71 @@ test("net worth settings default to loans off and card debt on, toggle independe
   const openDate = `${prevMonth}-01`;
 
   await call("create_account", { type: "bank", name: "Savings", openingBalanceMinor: 200_000, openingDate: openDate });
+  const inv = await call<any>("create_account", { type: "investment", name: "FD & Gold", openingBalanceMinor: 100_000, openingDate: openDate });
+  await call("create_holding", { accountId: inv.id, type: "fixed_deposit", name: "HDFC FD", initial: { date: openDate, costMinor: 100_000, valueMinor: 150_000 } });
   await call("create_account", { type: "credit_card", name: "Card", openingBalanceMinor: 30_000, openingDate: openDate });
   await call("create_account", { type: "loan", name: "Home Loan", openingBalanceMinor: 500_000, openingDate: openDate });
 
   const initialSettings = await call<any>("get_settings");
-  assert.deepEqual(initialSettings.netWorth, { includeLoans: false, includeCreditCards: true });
+  assert.deepEqual(initialSettings.netWorth, { includeLoans: false, includeCreditCards: true, includeInvestments: true });
 
-  // Default: loans OFF, card debt ON -> liabilities = 30,000, net = 170,000
+  // Default: loans OFF, card debt ON, investments ON -> assets = 350,000, liabilities = 30,000, net = 320,000
   let ov = await call<any>("get_overview", { month: curMonth });
   assert.equal(ov.netWorth.includeLoans, false);
   assert.equal(ov.netWorth.includeCreditCards, true);
+  assert.equal(ov.netWorth.includeInvestments, true);
+  assert.equal(ov.netWorth.investmentsMinor, 150_000);
+  assert.equal(ov.netWorth.assetsMinor, 350_000);
   assert.equal(ov.netWorth.cardsMinor, 30_000);
   assert.equal(ov.netWorth.loansMinor, 500_000);
   assert.equal(ov.netWorth.liabilitiesMinor, 30_000);
-  assert.equal(ov.netWorth.netMinor, 170_000);
-  assert.equal(ov.series.at(-1).netMinor, 170_000);
-  assert.equal(ov.series.at(-2).netMinor, 170_000);
+  assert.equal(ov.netWorth.netMinor, 320_000);
+  assert.equal(ov.series.at(-1).netMinor, 320_000);
+  assert.equal(ov.series.at(-2).netMinor, 320_000);
   assert.equal(ov.netWorth.changeMinor, 0);
 
-  // Toggle card debt OFF while keeping loans OFF
+  // Toggle investments OFF -> excludes FD & Gold from assets, net worth, and history series while preserving raw investmentsMinor
+  const afterInvOff = await call<any>("update_settings", { netWorth: { includeInvestments: false } });
+  assert.deepEqual(afterInvOff.netWorth, { includeLoans: false, includeCreditCards: true, includeInvestments: false });
+  ov = await call<any>("get_overview", { month: curMonth });
+  assert.equal(ov.netWorth.includeInvestments, false);
+  assert.equal(ov.netWorth.investmentsMinor, 150_000);
+  assert.equal(ov.netWorth.includedInvestmentsMinor, 0);
+  assert.equal(ov.netWorth.assetsMinor, 200_000);
+  assert.equal(ov.netWorth.netMinor, 170_000);
+  assert.equal(ov.series.at(-1).assetsMinor, 200_000);
+  assert.equal(ov.series.at(-1).investmentsMinor, 150_000);
+  assert.equal(ov.series.at(-1).netMinor, 170_000);
+  assert.equal(ov.series.at(-2).netMinor, 170_000);
+
+  // Toggle card debt OFF while keeping loans OFF and investments OFF
   const afterCardOff = await call<any>("update_settings", { netWorth: { includeCreditCards: false } });
-  assert.deepEqual(afterCardOff.netWorth, { includeLoans: false, includeCreditCards: false });
+  assert.deepEqual(afterCardOff.netWorth, { includeLoans: false, includeCreditCards: false, includeInvestments: false });
   ov = await call<any>("get_overview", { month: curMonth });
   assert.equal(ov.netWorth.liabilitiesMinor, 0);
   assert.equal(ov.netWorth.netMinor, 200_000);
   assert.equal(ov.series.at(-1).netMinor, 200_000);
   assert.equal(ov.series.at(-2).liabilitiesMinor, 0);
 
-  // Toggle loans ON while card debt stays OFF
+  // Toggle loans ON while card debt & investments stay OFF
   const afterLoanOn = await call<any>("update_settings", { netWorth: { includeLoans: true } });
-  assert.deepEqual(afterLoanOn.netWorth, { includeLoans: true, includeCreditCards: false });
+  assert.deepEqual(afterLoanOn.netWorth, { includeLoans: true, includeCreditCards: false, includeInvestments: false });
   ov = await call<any>("get_overview", { month: curMonth });
   assert.equal(ov.netWorth.liabilitiesMinor, 500_000);
   assert.equal(ov.netWorth.netMinor, -300_000);
   assert.equal(ov.series.at(-1).netMinor, -300_000);
 
-  // Toggle card debt ON while loans stays ON
-  const afterBothOn = await call<any>("update_settings", { netWorth: { includeCreditCards: true } });
-  assert.deepEqual(afterBothOn.netWorth, { includeLoans: true, includeCreditCards: true });
+  // Toggle card debt & investments ON while loans stays ON
+  const afterAllOn = await call<any>("update_settings", { netWorth: { includeCreditCards: true, includeInvestments: true } });
+  assert.deepEqual(afterAllOn.netWorth, { includeLoans: true, includeCreditCards: true, includeInvestments: true });
   ov = await call<any>("get_overview", { month: curMonth });
+  assert.equal(ov.netWorth.assetsMinor, 350_000);
   assert.equal(ov.netWorth.liabilitiesMinor, 530_000);
-  assert.equal(ov.netWorth.netMinor, -330_000);
-  assert.equal(ov.series.at(-1).netMinor, -330_000);
+  assert.equal(ov.netWorth.netMinor, -180_000);
+  assert.equal(ov.series.at(-1).netMinor, -180_000);
 
   // Series respects overrides without mutating saved settings
-  const seriesOverride = await call<any>("get_net_worth_series", { months: 3, includeLoans: false, includeCreditCards: false });
+  const seriesOverride = await call<any>("get_net_worth_series", { months: 3, includeLoans: false, includeCreditCards: false, includeInvestments: false });
   assert.equal(seriesOverride.at(-1).netMinor, 200_000);
-  assert.deepEqual((await call<any>("get_settings")).netWorth, { includeLoans: true, includeCreditCards: true });
+  assert.deepEqual((await call<any>("get_settings")).netWorth, { includeLoans: true, includeCreditCards: true, includeInvestments: true });
 });
