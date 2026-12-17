@@ -6,6 +6,21 @@ import { parseMoneyInput, minorToInput } from "@/lib/core/money";
 import { todayISO } from "@/lib/core/dates";
 import { HOLDING_LABEL } from "@/components/format";
 
+const HOLDING_PLACEHOLDER: Record<string, string> = {
+  mutual_fund: "e.g. Parag Parikh Flexi Cap",
+  stock: "e.g. Infosys / NIFTYBEES",
+  etf: "e.g. Nifty 50 ETF",
+  fixed_deposit: "e.g. HDFC 1-Year FD",
+  recurring_deposit: "e.g. SBI Monthly RD",
+  gold: "e.g. Sovereign Gold Bond",
+  ppf: "e.g. SBI PPF Account",
+  epf: "e.g. Employer EPF",
+  nps: "e.g. NPS Tier 1",
+  bond: "e.g. RBI Floating Rate Bond",
+  crypto: "e.g. Bitcoin / ETH",
+  other: "e.g. Holding name",
+};
+
 export function HoldingSheet({ open, onOpenChange, accountId }: { open: boolean; onOpenChange: (v: boolean) => void; accountId: string }) {
   const { currency } = usePrefs();
   const [type, setType] = useState("mutual_fund"); const [name, setName] = useState(""); const [identifier, setId] = useState(""); const [units, setUnits] = useState(""); const [cost, setCost] = useState(""); const [value, setValue] = useState(""); const [rate, setRate] = useState(""); const [date, setDate] = useState(todayISO()); const [maturity, setMaturity] = useState("");
@@ -15,7 +30,7 @@ export function HoldingSheet({ open, onOpenChange, accountId }: { open: boolean;
   return <Sheet open={open} onOpenChange={onOpenChange} title="Add holding">
     <form className="grid grid-cols-2 gap-3" onSubmit={(e) => { e.preventDefault(); const bps = rate.trim() ? Math.round(Number(rate) * 100) : undefined; act.mutate({ currency, accountId, type, name, identifier: identifier || undefined, maturityDate: maturity || undefined, expectedRateBps: Number.isFinite(bps) ? bps : undefined, initial: cost || value ? { date, units: units ? Number(units) : undefined, costMinor: parseMoneyInput(cost) ?? 0, valueMinor: parseMoneyInput(value) ?? parseMoneyInput(cost) ?? 0 } : undefined }); }}>
       <Field label="Type" className="col-span-2"><Select value={type} onChange={(e) => setType(e.target.value)}>{Object.entries(HOLDING_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
-      <Field label="Name" className="col-span-2"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Parag Parikh Flexi Cap" required autoFocus /></Field>
+      <Field label="Name" className="col-span-2"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder={HOLDING_PLACEHOLDER[type] ?? "e.g. Holding name"} required autoFocus /></Field>
       <Field label="Identifier" hint="ISIN, folio, FD number"><Input value={identifier} onChange={(e) => setId(e.target.value)} /></Field>
       {deposit ? <Field label="Maturity date"><Input type="date" value={maturity} onChange={(e) => setMaturity(e.target.value)} /></Field> : <Field label="Units / grams"><Input inputMode="decimal" value={units} onChange={(e) => setUnits(e.target.value)} /></Field>}
       <Field label="Amount invested"><Input inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} /></Field>

@@ -299,6 +299,20 @@ function MoneyFlowPage() {
                   );
                 })}
               </div>
+            ) : statusFilter !== "all" ? (
+              <Empty
+                title={`No ${statusFilter} trails`}
+                hint={
+                  (flows.data?.summary.openCount ?? 0) + (flows.data?.summary.settledCount ?? 0) > 0
+                    ? `You have ${(flows.data?.summary.openCount ?? 0) + (flows.data?.summary.settledCount ?? 0)} active or settled trails, but none are marked ${statusFilter}.`
+                    : `No money trails are currently ${statusFilter}.`
+                }
+                action={
+                  <Button variant="outline" onClick={() => setStatusFilter("all")}>
+                    Show active &amp; settled
+                  </Button>
+                }
+              />
             ) : (
               <Empty
                 title="No money trails yet"
@@ -650,24 +664,35 @@ function FlowSheet({
               </ul>
             ) : null}
 
-            <div className="max-h-44 overflow-auto rounded-lg border border-line bg-surface divide-y divide-line text-xs">
-              {(txQuery.data?.items ?? [])
-                .filter((t) => !selected.some((s) => s.eventId === t.id) && !["opening", "opening_correction", "reconciliation", "reversal"].includes(t.kind))
-                .map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => addTx(t)}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-surface-2 transition-colors"
-                  >
-                    <span className="min-w-0 truncate">
-                      <span className="text-muted">{fmtDate(t.date)}</span> ·{" "}
-                      <span className="font-medium">{t.payee?.name || t.note || KIND_LABEL[t.kind]}</span>
-                      <span className="text-muted"> ({t.accountName}{t.counterAccountName ? ` → ${t.counterAccountName}` : ""})</span>
-                    </span>
-                    <span className="tabular-nums font-semibold shrink-0">{formatMoney(t.amountMinor, currency)}</span>
-                  </button>
-                ))}
+            <div className="h-44 overflow-auto rounded-lg border border-line bg-surface divide-y divide-line text-xs">
+              {txQuery.isLoading || txQuery.isFetching ? (
+                <p className="p-3 text-muted text-center">Searching transactions…</p>
+              ) : (() => {
+                const candidates = (txQuery.data?.items ?? []).filter(
+                  (t) => !selected.some((s) => s.eventId === t.id) && !["opening", "opening_correction", "reconciliation", "reversal"].includes(t.kind),
+                );
+                return candidates.length ? (
+                  candidates.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => addTx(t)}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-surface-2 transition-colors"
+                    >
+                      <span className="min-w-0 truncate">
+                        <span className="text-muted">{fmtDate(t.date)}</span> ·{" "}
+                        <span className="font-medium">{t.payee?.name || t.note || KIND_LABEL[t.kind]}</span>
+                        <span className="text-muted"> ({t.accountName}{t.counterAccountName ? ` → ${t.counterAccountName}` : ""})</span>
+                      </span>
+                      <span className="tabular-nums font-semibold shrink-0">{formatMoney(t.amountMinor, currency)}</span>
+                    </button>
+                  ))
+                ) : (
+                  <p className="p-3 text-muted text-center">
+                    {search.trim() ? `No transactions matching “${search.trim()}”.` : "No matching unlinked transactions."}
+                  </p>
+                );
+              })()}
             </div>
           </div>
         ) : null}
@@ -735,8 +760,10 @@ function AddStepSheet({ flow, onOpenChange }: { flow: MoneyFlowView | null; onOp
         <Field label="Find transaction" className="col-span-2">
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search payee, note…" />
         </Field>
-        <div className="col-span-2 max-h-48 overflow-auto rounded-lg border border-line divide-y divide-line text-xs">
-          {candidates.length ? (
+        <div className="col-span-2 h-48 overflow-auto rounded-lg border border-line divide-y divide-line text-xs">
+          {txQuery.isLoading || txQuery.isFetching ? (
+            <p className="p-3 text-muted text-center">Searching transactions…</p>
+          ) : candidates.length ? (
             candidates.map((t) => (
               <button
                 key={t.id}
@@ -752,7 +779,9 @@ function AddStepSheet({ flow, onOpenChange }: { flow: MoneyFlowView | null; onOp
               </button>
             ))
           ) : (
-            <p className="p-3 text-muted text-center">No matching unlinked transactions.</p>
+            <p className="p-3 text-muted text-center">
+              {search.trim() ? `No unlinked transactions matching “${search.trim()}”.` : "No matching unlinked transactions."}
+            </p>
           )}
         </div>
         <Field label="Role">

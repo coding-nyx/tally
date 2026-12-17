@@ -54,6 +54,7 @@ export function TransactionSheet({
   const [accountId, setAccountId] = useState("");
   const [counterId, setCounterId] = useState("");
   const [amount, setAmount] = useState("");
+  const [loanPrincipal, setLoanPrincipal] = useState("");
   const [emiTotal, setEmiTotal] = useState("");
   const [loanMode, setLoanMode] = useState<"auto" | "manual">("auto");
   const [interest, setInterest] = useState("");
@@ -90,7 +91,8 @@ export function TransactionSheet({
       const interestSplit = edit.splits.find((s) => s.component === "interest");
       const feeSplit = edit.splits.find((s) => s.component === "fee");
       const principal = edit.splits.find((s) => s.component === "principal");
-      setAmount(minorToInput(edit.kind === "loan_payment" ? (principal?.amountMinor ?? 0) : edit.amountMinor));
+      setAmount(edit.kind === "loan_payment" ? "" : minorToInput(edit.amountMinor));
+      setLoanPrincipal(edit.kind === "loan_payment" ? minorToInput(principal?.amountMinor ?? 0) : "");
       setEmiTotal(minorToInput(edit.amountMinor));
       setLoanMode("manual");
       setInterest(interestSplit ? minorToInput(interestSplit.amountMinor) : "");
@@ -107,7 +109,8 @@ export function TransactionSheet({
       setKind(k);
       setAccountId(defaults?.accountId ?? "");
       setCounterId(defaults?.counterAccountId ?? "");
-      setAmount(hasExplicitLoanSplit ? (defaults?.principalMinor ? minorToInput(defaults.principalMinor) : "") : k === "loan_payment" ? "" : defAmt);
+      setAmount(k === "loan_payment" ? "" : defAmt);
+      setLoanPrincipal(hasExplicitLoanSplit && defaults?.principalMinor ? minorToInput(defaults.principalMinor) : "");
       setEmiTotal(k === "loan_payment" ? defAmt : "");
       setLoanMode(hasExplicitLoanSplit ? "manual" : "auto");
       setInterest(hasExplicitLoanSplit && defaults?.interestMinor ? minorToInput(defaults.interestMinor) : "");
@@ -153,6 +156,7 @@ export function TransactionSheet({
   }, [catKind, catOptions.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const amountMinor = parseMoneyInput(amount) ?? 0;
+  const loanPrincipalMinor = parseMoneyInput(loanPrincipal) ?? 0;
   const emiTotalMinor = parseMoneyInput(emiTotal) ?? 0;
   const feeMinor = parseMoneyInput(fee) ?? 0;
   const interestMinor = parseMoneyInput(interest) ?? 0;
@@ -171,13 +175,13 @@ export function TransactionSheet({
   const splitsTotal = splits.reduce((s, x) => s + (parseMoneyInput(x.amount) ?? 0), 0);
   useEffect(() => {
     if (!open || edit || !accountId || !date) { setDupes([]); return; }
-    const probeMinor = kind === "loan_payment" ? (loanMode === "auto" ? emiTotalMinor : amountMinor + interestMinor + feeMinor) : amountMinor;
+    const probeMinor = kind === "loan_payment" ? (loanMode === "auto" ? emiTotalMinor : loanPrincipalMinor + interestMinor + feeMinor) : amountMinor;
     if (!probeMinor) { setDupes([]); return; }
     const handle = setTimeout(() => {
       call<TransactionView[]>("find_duplicates", { currency, accountId, amountMinor: probeMinor, date }).then(setDupes).catch(() => setDupes([]));
     }, 350);
     return () => clearTimeout(handle);
-  }, [open, edit, accountId, amountMinor, emiTotalMinor, interestMinor, feeMinor, loanMode, date, currency, kind]);
+  }, [open, edit, accountId, amountMinor, loanPrincipalMinor, emiTotalMinor, interestMinor, feeMinor, loanMode, date, currency, kind]);
 
   const create = useAction<TransactionView, any>("create_transaction", { success: (t) => `Recorded ${formatMoney(t.amountMinor, currency)}` });
   const update = useAction<TransactionView, any>("update_transaction", { success: "Entry updated" });
@@ -193,13 +197,19 @@ export function TransactionSheet({
 
   const switchLoanMode = (nextMode: "auto" | "manual") => {
     if (nextMode === "manual" && loanMode === "auto" && autoSplitPreview) {
-      setAmount(autoSplitPreview.principalMinor ? minorToInput(autoSplitPreview.principalMinor) : "");
+      setLoanPrincipal(autoSplitPreview.principalMinor ? minorToInput(autoSplitPreview.principalMinor) : "");
       setInterest(autoSplitPreview.interestMinor ? minorToInput(autoSplitPreview.interestMinor) : "");
     } else if (nextMode === "auto" && loanMode === "manual") {
-      const sum = amountMinor + interestMinor + feeMinor;
+      const sum = loanPrincipalMinor + interestMinor + feeMinor;
       if (sum > 0) setEmiTotal(minorToInput(sum));
     }
     setLoanMode(nextMode);
+  };
+
+  const handleKindChange = (nextKind: Kind) => {
+    setKind(nextKind);
+    if (nextKind !== "expense" && nextKind !== "income") setSplits([]);
+    setError(null);
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -230,8 +240,8 @@ export function TransactionSheet({
         if (!allocationSignature || reviewedAllocation !== allocationSignature) return setError("Review and confirm the displayed principal and interest allocation.");
         tx = { kind, fromAccountId: accountId, loanAccountId: counterId, emiMinor: emiTotalMinor, feeMinor: feeMinor || undefined, confirmedPrincipalMinor: autoSplitPreview.principalMinor, confirmedInterestMinor: autoSplitPreview.interestMinor, ...base };
       } else {
-        if (amountMinor + interestMinor + feeMinor <= 0) return setError("Enter principal, interest or fee.");
-        tx = { kind, fromAccountId: accountId, loanAccountId: counterId, principalMinor: amountMinor, interestMinor: interestMinor || undefined, feeMinor: feeMinor || undefined, ...base };
+        if (loanPrincipalMinor + interestMinor + feeMinor <= 0) return setError("Enter principal, interest or fee.");
+        tx = { kind, fromAccountId: accountId, loanAccountId: counterId, principalMinor: loanPrincipalMinor, interestMinor: interestMinor || undefined, feeMinor: feeMinor || undefined, ...base };
       }
     }
 
@@ -254,8 +264,8 @@ export function TransactionSheet({
               patch.accountId = accountId;
               if (counterId) patch.counterAccountId = counterId;
             }
-          } else if (acctChanged || amountMinor !== origP || interestMinor !== origI || feeMinor !== origF) {
-            patch.principalMinor = amountMinor;
+          } else if (acctChanged || loanPrincipalMinor !== origP || interestMinor !== origI || feeMinor !== origF) {
+            patch.principalMinor = loanPrincipalMinor;
             patch.interestMinor = interestMinor;
             patch.feeMinor = feeMinor;
             patch.accountId = accountId;
@@ -292,7 +302,7 @@ export function TransactionSheet({
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={edit ? "Edit entry" : "Add entry"} description={edit?.reversed ? "This entry is reversed and cannot be edited." : undefined}>
       <form onSubmit={submit} className="flex flex-col gap-4">
-        {!edit ? <Segmented value={kind} onChange={setKind} options={KIND_OPTIONS} className="flex-wrap" /> : <p className="text-sm text-muted">{KIND_OPTIONS.find((o) => o.value === kind)?.label ?? kind}</p>}
+        {!edit ? <Segmented value={kind} onChange={handleKindChange} options={KIND_OPTIONS} className="flex-wrap" /> : <p className="text-sm text-muted">{KIND_OPTIONS.find((o) => o.value === kind)?.label ?? kind}</p>}
         <div className="grid grid-cols-2 gap-3">
           {kind === "loan_payment" ? (
             <div className="col-span-2 flex flex-col gap-3 rounded-xl border border-line bg-surface-2/60 p-3">
@@ -347,7 +357,7 @@ export function TransactionSheet({
               ) : (
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Principal">
-                    <Input inputMode="decimal" autoFocus placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} className="text-lg font-semibold tabular-nums" />
+                    <Input inputMode="decimal" autoFocus placeholder="0.00" value={loanPrincipal} onChange={(e) => setLoanPrincipal(e.target.value)} className="text-lg font-semibold tabular-nums" />
                   </Field>
                   <Field label="Date">
                     <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
@@ -359,7 +369,7 @@ export function TransactionSheet({
                     <Input inputMode="decimal" placeholder="0.00" value={fee} onChange={(e) => setFee(e.target.value)} />
                   </Field>
                   <p className="col-span-2 text-xs text-muted tabular-nums">
-                    Total debit: <strong>{formatMoney(amountMinor + interestMinor + feeMinor, currency)}</strong>
+                    Total debit: <strong>{formatMoney(loanPrincipalMinor + interestMinor + feeMinor, currency)}</strong>
                   </p>
                 </div>
               )}

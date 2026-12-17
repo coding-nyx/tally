@@ -59,6 +59,12 @@ function ReconcilePage() {
 
   const live = useMemo(() => (accounts.data ?? []).filter((a) => !a.archived), [accounts.data]);
 
+  const updateBalanceInput = (accountId: string, value: string) => {
+    setInputs((prev) => ({ ...prev, [accountId]: value }));
+    setDiagnosis(null);
+    setDiagError(null);
+  };
+
   const enteredEntries = useMemo(() => {
     const out: Array<{ account: AccountView; actualMinor: number }> = [];
     for (const a of live) {
@@ -217,6 +223,8 @@ function ReconcilePage() {
                   pre[a.id] = minorToInput(base);
                 }
                 setInputs(pre);
+                setDiagnosis(null);
+                setDiagError(null);
               }}
             >
               Prefill with ledger
@@ -264,10 +272,10 @@ function ReconcilePage() {
                       <table className="table">
                         <thead>
                           <tr>
-                            <th>Account</th>
-                            <th className="text-right">Ledger ({fmtDate(asOf)})</th>
-                            <th className="text-right">Actual balance</th>
-                            <th className="text-right">Difference</th>
+                            <th className="min-w-[11rem]">Account</th>
+                            <th className="text-right whitespace-nowrap">Ledger ({fmtDate(asOf)})</th>
+                            <th className="text-right whitespace-nowrap">Actual balance</th>
+                            <th className="text-right whitespace-nowrap">Difference</th>
                             <th></th>
                           </tr>
                         </thead>
@@ -296,7 +304,7 @@ function ReconcilePage() {
                                     inputMode="decimal"
                                     placeholder={minorToInput(baseMinor)}
                                     value={raw}
-                                    onChange={(e) => setInputs((prev) => ({ ...prev, [a.id]: e.target.value }))}
+                                    onChange={(e) => updateBalanceInput(a.id, e.target.value)}
                                     className="w-36 ml-auto text-right tabular-nums !min-h-9"
                                     aria-label={`Actual balance for ${a.name}`}
                                   />
@@ -311,13 +319,35 @@ function ReconcilePage() {
                                   )}
                                 </td>
                                 <td className="text-right whitespace-nowrap">
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => setInputs((prev) => ({ ...prev, [a.id]: minorToInput(baseMinor) }))}
-                                  >
-                                    Matches
-                                  </Button>
+                                  {diff === 0 ? (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => updateBalanceInput(a.id, "")}
+                                    >
+                                      Clear
+                                    </Button>
+                                  ) : (
+                                    <div className="inline-flex items-center gap-1">
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        title="Copy ledger balance into Actual balance"
+                                        onClick={() => updateBalanceInput(a.id, minorToInput(baseMinor))}
+                                      >
+                                        Use ledger
+                                      </Button>
+                                      {raw.trim() !== "" ? (
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() => updateBalanceInput(a.id, "")}
+                                        >
+                                          Clear
+                                        </Button>
+                                      ) : null}
+                                    </div>
+                                  )}
                                 </td>
                               </tr>
                             );

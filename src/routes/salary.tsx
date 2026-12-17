@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { useOp, useAction } from "@/lib/api";
 import { usePrefs } from "@/lib/prefs";
@@ -7,6 +7,7 @@ import { Panel, Stat, Button, Field, Input, Select, Sheet, Spinner, ErrorNote, P
 import { fmtDate, fmtMonth } from "@/components/format";
 import { formatMoney, parseMoneyInput } from "@/lib/core/money";
 import { financialYear, todayISO } from "@/lib/core/dates";
+import { financialYearOptions } from "@/lib/core/ledger-sign";
 import type { AccountView } from "@/lib/core/ledger.server";
 
 export const Route = createFileRoute("/salary")({ component: SalaryPage });
@@ -16,34 +17,77 @@ const DECLARATIONS = [["80C", "80C (ELSS, PPF, LIC, principal…)"], ["80D", "80
 
 function SalaryPage() {
   const { currency } = usePrefs();
-  const [fy, setFy] = useState(financialYear(todayISO()));
+  const currentFy = financialYear(todayISO());
+  const [fy, setFy] = useState(currentFy);
   const summary = useOp<any>("get_tax_summary", { currency, fy });
   const [open, setOpen] = useState(false);
   const [declOpen, setDeclOpen] = useState(false);
   const [confirmSlipId, setConfirmSlipId] = useState<string | null>(null);
+  const [previewRegime, setPreviewRegime] = useState<"new" | "old" | null>(null);
   const del = useAction("delete_pay_slip", { success: "Pay slip removed" });
-  const setYear = useAction("set_tax_year", { success: "Saved" });
-  const years = [0, -1, -2].map((d) => { const y = Number(fy.slice(0, 4)) + d; return `${y}-${String((y + 1) % 100).padStart(2, "0")}`; });
+  const setYear = useAction("set_tax_year", { success: "Tax regime saved" });
+  const years = financialYearOptions(currentFy, fy);
+
+  useEffect(() => {
+    setPreviewRegime(null);
+  }, [fy, summary.data?.year?.regime]);
+
   if (summary.isLoading) return <Spinner />;
   if (summary.error) return <ErrorNote error={summary.error} />;
   const s = summary.data;
   const c = s.comparison;
   const proj = s.projection;
+  const savedRegime: "new" | "old" = s.year.regime === "old" ? "old" : "new";
+  const activeRegime: "new" | "old" = previewRegime ?? savedRegime;
+  const isPreviewing = activeRegime !== savedRegime;
+  const activeCalc = activeRegime === "old" ? c.old : c.new;
+  const activeBalanceMinor = activeCalc.totalTaxMinor - s.tdsMinor - (s.year.advanceTaxMinor ?? 0);
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
         title="Salary & tax"
         subtitle="Pay slips per financial year, TDS tracking and an old-vs-new regime estimate. Estimates only; confirm with your Form 16 / ITR."
-        actions={<><Select value={fy} onChange={(e) => setFy(e.target.value)} className="w-32">{[...new Set([...years, fy])].sort().reverse().map((y) => <option key={y} value={y}>FY {y}</option>)}</Select><Button variant="primary" onClick={() => setOpen(true)}><Plus className="size-4" /> Add pay slip</Button></>}
+        actions={<><Select value={fy} onChange={(e) => setFy(e.target.value)} className="w-36">{years.map((y) => <option key={y} value={y}>FY {y}</option>)}</Select><Button variant="primary" onClick={() => setOpen(true)}><Plus className="size-4" /> Add pay slip</Button></>}
       />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Gross so far" value={formatMoney(s.grossMinor, currency, { compact: true })} sub={`${s.monthsCovered} of 12 months`} />
         <Stat label="TDS deducted" value={formatMoney(s.tdsMinor, currency, { compact: true })} sub={`PF ${formatMoney(s.pfMinor, currency, { compact: true })}`} />
-        <Stat label={`Estimated tax (${s.year.regime} regime)`} value={formatMoney(s.selected.totalTaxMinor, currency, { compact: true })} sub={`effective ${s.selected.effectiveRatePct}%`} />
-        <Stat label={s.selected.balanceMinor >= 0 ? "Still payable" : "Refund due"} value={formatMoney(Math.abs(s.selected.balanceMinor), currency, { compact: true })} tone={s.selected.balanceMinor > 0 ? "expense" : "income"} sub="on income recorded so far" />
+        <Stat
+          label={`Estimated tax (${activeRegime}${isPreviewing ? " preview" : ""})`}
+          value={formatMoney(activeCalc.totalTaxMinor, currency, { compact: true })}
+          sub={`effective ${activeCalc.effectiveRatePct}%`}
+        />
+        <Stat
+          label={activeBalanceMinor >= 0 ? "Still payable" : "Refund due"}
+          value={formatMoney(Math.abs(activeBalanceMinor), currency, { compact: true })}
+          tone={activeBalanceMinor > 0 ? "expense" : "income"}
+          sub={isPreviewing ? `previewing ${activeRegime} regime (saved: ${savedRegime})` : "on income recorded so far"}
+        />
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title="Regime comparison" subtitle={`FY ${fy}${c.new.rulesAssumed ? " · using latest known slabs" : ""}`} action={<Segmented value={s.year.regime} onChange={(v) => setYear.mutate({ fy, regime: v })} options={[{ value: "new", label: "New" }, { value: "old", label: "Old" }]} />}>
+        <Panel
+          title="Regime comparison"
+          subtitle={`FY ${fy}${c.new.rulesAssumed ? " · using latest known slabs" : ""} · saved: ${savedRegime} regime`}
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <Segmented
+                value={activeRegime}
+                onChange={(v) => setPreviewRegime(v)}
+                options={[{ value: "new", label: "New" }, { value: "old", label: "Old" }]}
+              />
+              {isPreviewing ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={setYear.isPending}
+                  onClick={() => setYear.mutate({ fy, regime: activeRegime })}
+                >
+                  Save {activeRegime}
+                </Button>
+              ) : null}
+            </div>
+          }
+        >
           <div className="overflow-x-auto">
             <table className="table"><thead><tr><th></th><th className="text-right">New regime</th><th className="text-right">Old regime</th></tr></thead><tbody>
               {[["Gross income", "grossMinor"], ["Standard deduction", "standardDeductionMinor"], ["Other deductions", "deductionsMinor"], ["Taxable income", "taxableMinor"], ["Tax on slabs", "slabTaxMinor"], ["Rebate (87A)", "rebateMinor"], ["Surcharge", "surchargeMinor"], ["Cess 4%", "cessMinor"], ["Total tax", "totalTaxMinor"]].map(([label, key]) => <tr key={key} className={key === "totalTaxMinor" ? "font-semibold" : ""}><td>{label}</td><td className="text-right tabular-nums whitespace-nowrap">{formatMoney(c.new[key], currency)}</td><td className="text-right tabular-nums whitespace-nowrap">{formatMoney(c.old[key], currency)}</td></tr>)}

@@ -42,8 +42,8 @@ function AccountsPage() {
       />
       {live.length ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          <Stat label="Total assets" value={formatMoney(assets, currency, { compact: true })} tone="income" />
-          <Stat label="Total liabilities" value={formatMoney(debts, currency, { compact: true })} tone={debts > 0 ? "expense" : "neutral"} />
+          <Stat label="Total assets" value={formatMoney(assets, currency, { compact: true })} tone="income" sub="Bank, cash & investments" />
+          <Stat label="Total liabilities" value={formatMoney(debts, currency, { compact: true })} tone={debts > 0 ? "expense" : "neutral"} sub="Cards + loans (all active)" />
           <div className="col-span-2 sm:col-span-1">
             <Stat label="Net position" value={formatMoney(assets - debts, currency, { compact: true })} sub="All active accounts" />
           </div>
@@ -80,20 +80,24 @@ function AccountsPage() {
                           {a.lastActivity ? ` · last ${fmtDate(a.lastActivity)}` : ""}
                         </p>
                         {utilPct !== null && a.cardTerms?.creditLimitMinor ? (
-                          <div className="mt-1.5 max-w-44">
+                          <div className="mt-1.5 max-w-52">
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-muted tabular-nums mb-1">
+                              <span>Credit limit usage</span>
+                              <span>{utilPct}% of {formatMoney(a.cardTerms.creditLimitMinor, currency, { compact: true })}</span>
+                            </div>
                             <Progress value={a.balanceMinor} max={a.cardTerms.creditLimitMinor} tone={utilPct >= 75 ? "expense" : utilPct >= 40 ? "warn" : "accent"} />
                           </div>
                         ) : null}
                       </div>
-                      <div className="text-right">
+                      <div className="text-right shrink-0">
                         <Money minor={displayMinor} currency={currency} tone="none" className={`font-semibold ${a.liability && a.balanceMinor > 0 ? "text-expense" : ""}`} />
                         {invGain !== null ? (
-                          <p className={`text-xs tabular-nums ${invGain >= 0 ? "text-income" : "text-expense"}`}>
+                          <p className={`text-xs tabular-nums whitespace-nowrap ${invGain >= 0 ? "text-income" : "text-expense"}`}>
                             {invGain >= 0 ? "+" : ""}{formatMoney(invGain, currency, { compact: true })} vs cost
                           </p>
                         ) : null}
-                        {utilPct !== null ? <p className="text-xs text-muted tabular-nums">{utilPct}% of limit</p> : null}
-                        {a.type === "loan" ? <p className="text-xs text-muted">Projection &amp; schedule</p> : null}
+                        {utilPct !== null ? <p className="text-xs text-muted tabular-nums whitespace-nowrap">{utilPct}% limit used</p> : null}
+                        {a.type === "loan" ? <p className="text-xs text-muted whitespace-nowrap">Projection &amp; schedule</p> : null}
                       </div>
                       <ChevronRight className="size-4 text-faint shrink-0" />
                     </Link>

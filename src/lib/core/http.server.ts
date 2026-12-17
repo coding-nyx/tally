@@ -5,6 +5,7 @@ import { ops, opList, runOp, jsonSchemaFor } from "./ops.ts";
 import { withTx } from "./db.server.ts";
 import { storeFile, getFile } from "./import/import.server.ts";
 import { listTransactions } from "./ledger.server.ts";
+import { perspectiveSignedAmount } from "./ledger-sign.ts";
 import { mcpHandler } from "./mcp.server.ts";
 import * as ai from "./ai.server.ts";
 import { syncPull } from "./sync.server.ts";
@@ -28,6 +29,61 @@ function errorResponse(error: unknown) {
 }
 function csvCell(value: string) {
   return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+}
+
+export function parseExportCsvFilter(searchParams: URLSearchParams) {
+  const from = searchParams.get("from") || undefined;
+  const to = searchParams.get("to") || undefined;
+  const accountId = searchParams.get("accountId") || undefined;
+  const categoryId = searchParams.get("categoryId") || undefined;
+  const kind = searchParams.get("kind") || undefined;
+  const q = searchParams.get("q") || undefined;
+  const rawUncat = searchParams.get("uncategorised");
+  const uncategorised = rawUncat === "true" || rawUncat === "1" ? true : undefined;
+  return { from, to, accountId, categoryId, kind, q, uncategorised };
+}
+
+export function formatTransactionsCsv(
+  rows: Array<{
+    id: string;
+    date: string;
+    kind: string;
+    accountId: string | null;
+    accountName?: string | null;
+    accountType?: string | null;
+    counterAccountName?: string | null;
+    counterAccountType?: string | null;
+    loanAccountId?: string | null;
+    categoryName?: string | null;
+    payee?: { name: string } | null;
+    note: string;
+    amountMinor: number;
+    postings: Array<{ accountId?: string | null; side: "debit" | "credit"; amountMinor: number }>;
+  }>,
+  currency: Currency,
+  accountId?: string,
+): string {
+  const lines = ["Date,Kind,Account,Counter account,Category,Payee,Note,Amount,Currency,Id"];
+  for (const t of rows.slice().reverse()) {
+    const signed = perspectiveSignedAmount(t as any, accountId).amountMinor;
+    lines.push(
+      [
+        t.date,
+        t.kind,
+        t.accountName ?? "",
+        t.counterAccountName ?? "",
+        t.categoryName ?? "",
+        t.payee?.name ?? "",
+        t.note,
+        signed / 100,
+        currency,
+        t.id,
+      ]
+        .map((v) => csvCell(String(v)))
+        .join(","),
+    );
+  }
+  return `${"\ufeff"}${lines.join("\r\n")}\r\n`;
 }
 /** Routes: /api/v3/ops (discovery), /api/v3/op/:name, /api/v3/files, /api/v3/files/:id, /api/v3/export.csv, /api/v3/ai/*, /api/mcp */
 export async function handleApi(request: Request, env = process.env): Promise<Response> {
@@ -72,21 +128,10 @@ export async function handleApi(request: Request, env = process.env): Promise<Re
     }
     if (route === "v3/export.csv" && request.method === "GET") {
       const currency = (url.searchParams.get("currency") ?? "INR") as Currency;
-      const from = url.searchParams.get("from") ?? undefined, to = url.searchParams.get("to") ?? undefined, accountId = url.searchParams.get("accountId") ?? undefined;
-      const rows = await withTx(owner, actor, (ctx) => listTransactions(ctx, currency, { from, to, accountId, limit: 500, offset: 0 }).then(async (first) => { const all = [...first.items]; let offset = 500; while (offset < first.total && offset < 50000) { const page = await listTransactions(ctx, currency, { from, to, accountId, limit: 500, offset }); all.push(...page.items); offset += 500; } return all; }), true);
-      const lines = ["Date,Kind,Account,Counter account,Category,Payee,Note,Amount,Currency,Id"];
-      for (const t of rows.slice().reverse()) {
-        let signed = ["expense", "card_payment", "transfer", "loan_payment"].includes(t.kind) ? -t.amountMinor : t.amountMinor;
-        if (["reconciliation", "opening", "opening_correction"].includes(t.kind)) {
-          const p = t.postings.find((x) => x.accountId === t.accountId);
-          if (p) {
-            const liab = t.accountType === "credit_card" || t.accountType === "loan";
-            signed = (p.side === "debit") !== liab ? p.amountMinor : -p.amountMinor;
-          }
-        }
-        lines.push([t.date, t.kind, t.accountName ?? "", t.counterAccountName ?? "", t.categoryName ?? "", t.payee?.name ?? "", t.note, signed / 100, currency, t.id].map((v) => csvCell(String(v))).join(","));
-      }
-      return new Response(`${"\ufeff"}${lines.join("\r\n")}\r\n`, { headers: { ...HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="tally-${currency}-${from ?? "all"}-${to ?? "all"}.csv"` } });
+      const filter = parseExportCsvFilter(url.searchParams);
+      const { from, to, accountId } = filter;
+      const rows = await withTx(owner, actor, (ctx) => listTransactions(ctx, currency, { ...filter, limit: 500, offset: 0 }).then(async (first) => { const all = [...first.items]; let offset = 500; while (offset < first.total && offset < 50000) { const page = await listTransactions(ctx, currency, { ...filter, limit: 500, offset }); all.push(...page.items); offset += 500; } return all; }), true);
+      return new Response(formatTransactionsCsv(rows, currency, accountId), { headers: { ...HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="tally-${currency}-${from ?? "all"}-${to ?? "all"}.csv"` } });
     }
     if (route === "v3/ai/chat" && request.method === "POST") {
       const body = JSON.parse((await readBody(request, 256 * 1024)).toString("utf8") || "{}");

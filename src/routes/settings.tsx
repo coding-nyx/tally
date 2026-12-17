@@ -25,7 +25,7 @@ function SettingsPage() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader title="Settings" subtitle="Display preferences, categories, monthly budgets, rules, recurring schedules and integrations." />
-      <div className="flex overflow-x-auto no-scrollbar whitespace-nowrap gap-1 border-b border-line -mx-1 px-1">{TABS.map((t) => <button key={t} className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px shrink-0 transition-colors ${tab === t ? "border-accent text-ink" : "border-transparent text-muted hover:text-ink"}`} onClick={() => navigate({ search: { tab: t }, replace: true })}>{LABEL[t]}</button>)}</div>
+      <div role="tablist" aria-label="Tally settings sections" className="flex overflow-x-auto no-scrollbar whitespace-nowrap gap-1 border-b border-line -mx-1 px-1">{TABS.map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t} className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px shrink-0 transition-colors ${tab === t ? "border-accent text-ink" : "border-transparent text-muted hover:text-ink"}`} onClick={() => navigate({ search: { tab: t }, replace: true })}>{LABEL[t]}</button>)}</div>
       {tab === "general" ? <General /> : tab === "categories" ? <Categories /> : tab === "budgets" ? <Budgets /> : tab === "rules" ? <Rules /> : tab === "recurring" ? <Recurring /> : tab === "assistant" ? <Assistant /> : tab === "connect" ? <Connect /> : <Data />}
     </div>
   );
@@ -202,7 +202,7 @@ function Rules() {
   const payees = useOp<any[]>("search_payees", { currency, q: "", limit: 50 });
   const create = useAction("create_rule", { success: "Rule added" });
   const del = useAction("delete_rule", { success: "Rule removed" });
-  const apply = useAction<any, any>("apply_rules", { success: (r) => `Re-categorised ${r.changed} of ${r.scanned} entries` });
+  const apply = useAction<any, any>("apply_rules", { success: (r) => `Re-categorised ${r.changed} of ${r.scanned} ${r.scanned === 1 ? "entry" : "entries"}` });
   const updPayee = useAction("update_payee", { success: "Payee updated" });
   const [pattern, setPattern] = useState(""); const [categoryId, setCategoryId] = useState(""); const [payeeName, setPayeeName] = useState(""); const [transfer, setTransfer] = useState("");
   if (rules.isLoading) return <Spinner />;
@@ -239,7 +239,7 @@ function Recurring() {
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <Panel title="Recurring entries" subtitle="Rent, SIPs, subscriptions. Due items appear on Home; nothing posts without you.">
-        {list.data?.length ? <ul className="divide-y divide-line text-sm">{list.data.map((r) => <li key={r.id} className="flex flex-col sm:flex-row sm:items-center gap-2 py-2.5"><div className="flex-1 min-w-0"><p className="font-medium truncate">{r.name}{!r.active ? <Pill className="ml-2">paused</Pill> : null}</p><p className="text-xs text-muted">{KIND_LABEL[r.template.kind]} · {formatMoney(recurringTemplateAmountMinor(r.template), currency)} · {r.frequency} · next {fmtDate(r.nextDate, true)}</p></div><div className="flex flex-wrap items-center gap-1 shrink-0"><Button size="sm" variant="ghost" onClick={() => post.mutate({ currency, id: r.id })}>Post now</Button><Button size="sm" variant="ghost" onClick={() => post.mutate({ currency, id: r.id, skip: true })}>Skip</Button><Button size="sm" variant="ghost" onClick={() => update.mutate({ currency, id: r.id, active: !r.active })}>{r.active ? "Pause" : "Resume"}</Button><Button size="sm" variant="ghost" aria-label="Delete" onClick={() => del.mutate({ currency, id: r.id })}><Trash2 className="size-3.5" /></Button></div></li>)}</ul> : <p className="text-sm text-muted">Nothing scheduled.</p>}
+        {list.data?.length ? <ul className="divide-y divide-line text-sm">{list.data.map((r) => <li key={r.id} className="flex flex-col gap-2 py-2.5"><div className="min-w-0"><p className="font-medium break-words">{r.name}{!r.active ? <Pill className="ml-2">paused</Pill> : null}</p><p className="text-xs text-muted">{KIND_LABEL[r.template.kind]} · {formatMoney(recurringTemplateAmountMinor(r.template), currency)} · {r.frequency} · next {fmtDate(r.nextDate, true)}</p></div><div className="flex flex-wrap items-center gap-1"><Button size="sm" variant="ghost" onClick={() => post.mutate({ currency, id: r.id })}>Post now</Button><Button size="sm" variant="ghost" onClick={() => post.mutate({ currency, id: r.id, skip: true })}>Skip</Button><Button size="sm" variant="ghost" onClick={() => update.mutate({ currency, id: r.id, active: !r.active })}>{r.active ? "Pause" : "Resume"}</Button><Button size="sm" variant="ghost" aria-label="Delete" onClick={() => del.mutate({ currency, id: r.id })}><Trash2 className="size-3.5" /></Button></div></li>)}</ul> : <p className="text-sm text-muted">Nothing scheduled.</p>}
       </Panel>
       <Panel title="Schedule a new entry"><form className="grid grid-cols-2 gap-2" onSubmit={(e) => { e.preventDefault(); const amountMinor = parseMoneyInput(amount) ?? 0; const template = kind === "transfer" ? { kind, fromAccountId: accountId, toAccountId: toId, amountMinor, date: next, note: name } : { kind, accountId, amountMinor, categoryId: categoryId || undefined, date: next, note: name, payee: name }; create.mutate({ currency, name, template, frequency, nextDate: next }); }}>
         <Field label="Name" className="col-span-2"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Rent" required /></Field>
@@ -302,8 +302,8 @@ function Connect() {
           <CopyCodeBlock label="Standalone Tally stdio relay" value={stdioJson} pre />
           <p className="text-xs text-muted">
             Need opt-in multi-app MCP with an explicit allowlist? Configure <code className="font-mono">hub-mcp</code> on{" "}
-            <a href="/hub/#mcp" className="text-accent underline">
-              /hub/#mcp
+            <a href="/almanac/connect" className="text-accent underline">
+              /almanac/connect
             </a>
             .
           </p>

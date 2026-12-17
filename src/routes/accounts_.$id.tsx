@@ -419,16 +419,22 @@ function AccountPage() {
             <div className="max-h-72 overflow-auto rounded-lg border border-line">
               <table className="table">
                 <thead>
-                  <tr><th>#</th><th>Date</th><th className="text-right">Principal</th><th className="text-right">Interest</th><th className="text-right">Balance</th></tr>
+                  <tr>
+                    <th className="whitespace-nowrap">#</th>
+                    <th className="whitespace-nowrap">Date</th>
+                    <th className="text-right whitespace-nowrap">Principal</th>
+                    <th className="text-right whitespace-nowrap">Interest</th>
+                    <th className="text-right whitespace-nowrap">Balance</th>
+                  </tr>
                 </thead>
                 <tbody>
                   {activeScheduleRows.map((r: any) => (
                     <tr key={r.n} className={r.date < todayISO() ? "text-muted" : ""}>
-                      <td>{r.n}</td>
-                      <td>{fmtDate(r.date, true)}</td>
-                      <td className="text-right tabular-nums text-income">{formatMoney(r.principalMinor, currency)}</td>
-                      <td className="text-right tabular-nums text-expense">{formatMoney(r.interestMinor, currency)}</td>
-                      <td className="text-right tabular-nums font-medium">{formatMoney(r.closingMinor, currency)}</td>
+                      <td className="tabular-nums whitespace-nowrap">{r.n}</td>
+                      <td className="whitespace-nowrap">{fmtDate(r.date, true)}</td>
+                      <td className="text-right tabular-nums whitespace-nowrap text-income">{formatMoney(r.principalMinor, currency)}</td>
+                      <td className="text-right tabular-nums whitespace-nowrap text-expense">{formatMoney(r.interestMinor, currency)}</td>
+                      <td className="text-right tabular-nums whitespace-nowrap font-medium">{formatMoney(r.closingMinor, currency)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -444,14 +450,21 @@ function AccountPage() {
             {bills?.length ? (
               <div className="overflow-x-auto">
                 <table className="table">
-                  <thead><tr><th>Statement</th><th>Due</th><th className="text-right">Total</th><th className="text-right">Remaining</th></tr></thead>
+                  <thead>
+                    <tr>
+                      <th className="whitespace-nowrap">Statement</th>
+                      <th className="whitespace-nowrap">Due</th>
+                      <th className="text-right whitespace-nowrap">Total</th>
+                      <th className="text-right whitespace-nowrap">Remaining</th>
+                    </tr>
+                  </thead>
                   <tbody>
                     {bills.slice(0, 8).map((b: any) => (
                       <tr key={b.id}>
-                        <td>{fmtDate(b.statementDate, true)}</td>
-                        <td>{fmtDate(b.dueDate)} <Pill tone={b.status === "overdue" ? "expense" : b.status === "paid" ? "income" : "neutral"} className="ml-1">{b.status}</Pill></td>
-                        <td className="text-right tabular-nums">{formatMoney(b.totalDueMinor, currency)}</td>
-                        <td className="text-right tabular-nums font-medium">{formatMoney(b.remainingMinor, currency)}</td>
+                        <td className="whitespace-nowrap">{fmtDate(b.statementDate, true)}</td>
+                        <td className="whitespace-nowrap">{fmtDate(b.dueDate)} <Pill tone={b.status === "overdue" ? "expense" : b.status === "paid" ? "income" : "neutral"} className="ml-1">{b.status}</Pill></td>
+                        <td className="text-right tabular-nums whitespace-nowrap">{formatMoney(b.totalDueMinor, currency)}</td>
+                        <td className="text-right tabular-nums whitespace-nowrap font-medium">{formatMoney(b.remainingMinor, currency)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -478,10 +491,10 @@ function AccountPage() {
                         {h.latest ? ` · valued ${fmtDate(h.latest.date)}` : " · no valuation yet"}
                       </p>
                     </div>
-                    <div className="text-right">
+                    <div className="text-right shrink-0">
                       <Money minor={h.latest?.valueMinor ?? null} currency={currency} tone="none" className="font-semibold" />
                       {h.gainMinor !== null ? (
-                        <p className={`text-xs ${h.gainMinor >= 0 ? "text-income" : "text-expense"}`}>
+                        <p className={`text-xs tabular-nums whitespace-nowrap ${h.gainMinor >= 0 ? "text-income" : "text-expense"}`}>
                           {h.gainMinor >= 0 ? "+" : ""}{formatMoney(h.gainMinor, currency, { compact: true })} ({h.gainPct}%)
                         </p>
                       ) : null}

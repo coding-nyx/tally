@@ -160,7 +160,7 @@ function AssistantPage() {
           {(convo.data?.messages ?? []).map((m: any) => <Bubble key={m.id} role={m.role} content={m.content} />)}
           {(convo.data?.proposals ?? []).filter((p: any) => p.status === "pending").map((p: any) => <ProposalCard key={p.id} p={p} onAct={act} />)}
           {pending ? <Bubble role="user" content={pending} /> : null}
-          {busy ? <div className="text-sm text-muted flex items-center gap-2"><Spinner label="" />{steps.length ? `Looked at ${steps.length} things…` : "Thinking…"}</div> : null}
+          {busy ? <div className="text-sm text-muted flex items-center gap-2"><Spinner label="" />{steps.length ? `Looked at ${steps.length} ${steps.length === 1 ? "item" : "items"}…` : "Thinking…"}</div> : null}
           {steps.length && !busy ? (
             <details className="text-xs text-faint">
               <summary className="cursor-pointer">Used {steps.length} tool call{steps.length > 1 ? "s" : ""}</summary>

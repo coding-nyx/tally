@@ -1,7 +1,8 @@
 import { ArrowLeftRight, CreditCard, Landmark, RotateCcw, Scale } from "lucide-react";
 import { Money, Pill } from "@/components/ui/primitives";
-import { fmtDate, KIND_LABEL, signedAmount } from "@/components/format";
+import { fmtDate, KIND_LABEL } from "@/components/format";
 import { formatMoney, type Currency } from "@/lib/core/money";
+import { perspectiveSignedAmount } from "@/lib/core/ledger-sign";
 import type { TransactionView } from "@/lib/core/ledger.server";
 
 export function TransactionRow({
@@ -23,27 +24,7 @@ export function TransactionRow({
 }) {
   const transfer = ["transfer", "card_payment", "loan_payment", "loan_borrowing"].includes(t.kind);
   const special = t.kind === "reconciliation" || t.kind === "opening" || t.kind === "opening_correction";
-  let amount = signedAmount(t);
-  let neutralPerspective = false;
-  if (perspectiveAccountId) {
-    const p = t.postings.find((x) => x.accountId === perspectiveAccountId);
-    if (p) {
-      const liability = t.accountId === perspectiveAccountId ? t.accountType === "credit_card" || t.accountType === "loan" : t.counterAccountType === "credit_card" || t.counterAccountType === "loan";
-      amount = (p.side === "debit") !== liability ? p.amountMinor : -p.amountMinor;
-      if (liability) amount = -amount;
-    } else if (t.kind === "loan_payment" && t.loanAccountId === perspectiveAccountId) {
-      amount = t.amountMinor;
-      neutralPerspective = true;
-    }
-  } else if (transfer) {
-    amount = -t.amountMinor;
-  } else if (special) {
-    const p = t.postings.find((x) => x.accountId === t.accountId);
-    if (p) {
-      const liability = t.accountType === "credit_card" || t.accountType === "loan";
-      amount = (p.side === "debit") !== liability ? p.amountMinor : -p.amountMinor;
-    }
-  }
+  const { amountMinor: amount, neutralPerspective } = perspectiveSignedAmount(t, perspectiveAccountId);
   const Icon =
     t.kind === "card_payment"
       ? CreditCard

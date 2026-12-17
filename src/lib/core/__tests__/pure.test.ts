@@ -20,6 +20,8 @@ import { countUncategorised, listTransactions } from "../ledger.server.ts";
 import { buildAccountProjection, recurringDeltaForAccount } from "../projections.server.ts";
 import { advance } from "../recurring.server.ts";
 import { netWorthOf } from "../reports.server.ts";
+import { financialYearOptions, perspectiveSignedAmount } from "../ledger-sign.ts";
+import { formatTransactionsCsv, parseExportCsvFilter } from "../http.server.ts";
 
 test("dates: common Indian bank formats", () => {
   assert.equal(parseDate("01/04/2026", "dmy"), "2026-04-01");
@@ -654,4 +656,110 @@ test("ops schemas: money flow inputs validate cleanly", () => {
   assert.equal(ops.get_money_flow.input.safeParse({ from: "2026-12-01", to: "2026-12-31", excludePassThrough: true }).success, true);
   assert.equal(ops.create_money_flow.input.safeParse({ title: "Dad transfer", kind: "pass_through", counterparty: "Dad", excludeFromPnl: true, links: [{ eventId: id1, role: "source" }, { eventId: id2, parentIndex: 0, role: "return", allocatedMinor: 30_000 }] }).success, true);
   assert.equal(ops.add_money_flow_link.input.safeParse({ flowId: id1, eventId: id2, role: "destination", allocatedMinor: 0 }).success, false, "allocatedMinor must be positive");
+});
+
+test("ledger-sign: transfer signs match account perspective consistently across account detail, transactions list, and CSV export", () => {
+  const bankTransfer = {
+    kind: "transfer",
+    accountId: "bank-a",
+    accountType: "bank" as const,
+    counterAccountType: "bank" as const,
+    loanAccountId: null,
+    amountMinor: 250_000,
+    postings: [
+      { accountId: "bank-a", side: "credit" as const, amountMinor: 250_000 },
+      { accountId: "bank-b", side: "debit" as const, amountMinor: 250_000 },
+    ],
+  };
+  // Outbound from bank-a is negative; inbound into bank-b is positive; unfiltered is negative transfer
+  assert.deepEqual(perspectiveSignedAmount(bankTransfer, "bank-a"), { amountMinor: -250_000, neutralPerspective: false });
+  assert.deepEqual(perspectiveSignedAmount(bankTransfer, "bank-b"), { amountMinor: 250_000, neutralPerspective: false });
+  assert.deepEqual(perspectiveSignedAmount(bankTransfer, undefined), { amountMinor: -250_000, neutralPerspective: false });
+
+  // Card payment leaves bank-a (-), reduces debt on card-1 (+payment / debt down from card cash perspective)
+  const cardPay = {
+    kind: "card_payment",
+    accountId: "bank-a",
+    accountType: "bank" as const,
+    counterAccountType: "credit_card" as const,
+    loanAccountId: null,
+    amountMinor: 40_000,
+    postings: [
+      { accountId: "bank-a", side: "credit" as const, amountMinor: 40_000 },
+      { accountId: "card-1", side: "debit" as const, amountMinor: 40_000 },
+    ],
+  };
+  assert.deepEqual(perspectiveSignedAmount(cardPay, "bank-a"), { amountMinor: -40_000, neutralPerspective: false });
+  assert.deepEqual(perspectiveSignedAmount(cardPay, "card-1"), { amountMinor: 40_000, neutralPerspective: false });
+
+  // Loan borrowing increases loan-1 liability (-) and credits bank-a (+)
+  const borrowing = {
+    kind: "loan_borrowing",
+    accountId: "loan-1",
+    accountType: "loan" as const,
+    counterAccountType: "bank" as const,
+    loanAccountId: "loan-1",
+    amountMinor: 1_000_000,
+    postings: [
+      { accountId: "loan-1", side: "credit" as const, amountMinor: 1_000_000 },
+      { accountId: "bank-a", side: "debit" as const, amountMinor: 1_000_000 },
+    ],
+  };
+  assert.deepEqual(perspectiveSignedAmount(borrowing, "bank-a"), { amountMinor: 1_000_000, neutralPerspective: false });
+  assert.deepEqual(perspectiveSignedAmount(borrowing, "loan-1"), { amountMinor: -1_000_000, neutralPerspective: false });
+});
+
+test("ledger-sign: financialYearOptions keeps current FY selectable even when viewing an older FY", () => {
+  assert.deepEqual(financialYearOptions("2026-27", "2026-27"), ["2026-27", "2025-26", "2024-25", "2023-24"]);
+  assert.deepEqual(financialYearOptions("2026-27", "2025-26"), ["2026-27", "2025-26", "2024-25", "2023-24"]);
+  assert.deepEqual(financialYearOptions("2026-27", "2022-23"), ["2026-27", "2025-26", "2024-25", "2023-24", "2022-23"]);
+});
+
+test("export.csv: parseExportCsvFilter preserves all active list filters and formatTransactionsCsv uses account-perspective signs", () => {
+  const sp = new URLSearchParams({
+    currency: "INR",
+    from: "2026-04-01",
+    to: "2026-04-30",
+    accountId: "bank-b",
+    categoryId: "expense:Food",
+    kind: "transfer",
+    q: "rent, april",
+    uncategorised: "1",
+  });
+  assert.deepEqual(parseExportCsvFilter(sp), {
+    from: "2026-04-01",
+    to: "2026-04-30",
+    accountId: "bank-b",
+    categoryId: "expense:Food",
+    kind: "transfer",
+    q: "rent, april",
+    uncategorised: true,
+  });
+
+  const rows = [
+    {
+      id: "tx-1",
+      date: "2026-04-10",
+      kind: "transfer",
+      accountId: "bank-a",
+      accountName: "Bank A",
+      accountType: "bank",
+      counterAccountName: "Bank B",
+      counterAccountType: "bank",
+      loanAccountId: null,
+      categoryName: null,
+      payee: null,
+      note: 'Transfer, "internal"',
+      amountMinor: 125_000,
+      postings: [
+        { accountId: "bank-a", side: "credit" as const, amountMinor: 125_000 },
+        { accountId: "bank-b", side: "debit" as const, amountMinor: 125_000 },
+      ],
+    },
+  ];
+  const csvInbound = formatTransactionsCsv(rows, "INR", "bank-b");
+  assert.match(csvInbound, /2026-04-10,transfer,Bank A,Bank B,,,"Transfer, ""internal""",1250,INR,tx-1/);
+
+  const csvOutbound = formatTransactionsCsv(rows, "INR", "bank-a");
+  assert.match(csvOutbound, /2026-04-10,transfer,Bank A,Bank B,,,"Transfer, ""internal""",-1250,INR,tx-1/);
 });

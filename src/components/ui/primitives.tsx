@@ -112,7 +112,7 @@ export function Money({
           ? "text-income"
           : "";
   return (
-    <span className={cn("tabular-nums", t, className)} data-private-amount>
+    <span className={cn("tabular-nums whitespace-nowrap", t, className)} data-private-amount>
       {formatMoney(minor, currency, { sign, compact })}
     </span>
   );
@@ -205,7 +205,7 @@ export function Stat({
       </div>
       <p
         className={cn(
-          "font-display text-xl sm:text-2xl font-semibold tabular-nums tracking-tight leading-tight mt-1.5 break-words",
+          "font-display text-xl sm:text-2xl font-semibold tabular-nums tracking-tight leading-tight mt-1.5 whitespace-nowrap",
           tone === "income" && "text-income",
           tone === "expense" && "text-expense",
         )}

@@ -116,23 +116,23 @@ function HomePage() {
       {empty ? <Empty title="Start by adding your accounts" hint="Add bank accounts, cards, loans and investments, then import a statement or add entries." action={<Link to="/accounts" className="btn btn-primary">Add accounts <ArrowRight className="size-4" /></Link>} /> : null}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Cash & bank" value={formatMoney(nw.cashMinor, currency, { compact: true })} />
+        <Stat label="Cash & bank" value={formatMoney(nw.cashMinor, currency, { compact: true })} sub="Included in net worth" />
         <Stat
           label="Investments"
           value={formatMoney(nw.investmentsMinor, currency, { compact: true })}
-          sub={!includeInvestments ? "Excluded from net worth" : undefined}
+          sub={includeInvestments ? "Included in net worth" : "Excluded from net worth"}
         />
         <Stat
           label="Card debt"
           value={formatMoney(nw.cardsMinor, currency, { compact: true })}
           tone={includeCreditCards && nw.cardsMinor > 0 ? "expense" : "neutral"}
-          sub={!includeCreditCards ? "Excluded from net worth" : undefined}
+          sub={includeCreditCards ? "Included in net worth" : "Excluded from net worth"}
         />
         <Stat
           label="Loans"
           value={formatMoney(nw.loansMinor, currency, { compact: true })}
           tone={includeLoans && nw.loansMinor > 0 ? "expense" : "neutral"}
-          sub={!includeLoans ? "Excluded from net worth" : undefined}
+          sub={includeLoans ? "Included in net worth" : "Excluded from net worth"}
         />
       </div>
 
