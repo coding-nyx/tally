@@ -18,6 +18,7 @@ import * as projections from "./projections.server.ts";
 import * as subscriptions from "./subscriptions.server.ts";
 import * as reconciliation from "./reconciliation.server.ts";
 import * as flows from "./flows.server.ts";
+import * as links from "./links.server.ts";
 import { num } from "./db.server.ts";
 
 export type Effect = "read" | "write";
@@ -214,6 +215,14 @@ op({ name: "get_settings", title: "Settings", description: "Workspace settings (
 op({ name: "update_settings", title: "Update settings", description: "Change settings. ai.apiKey stores the provider key server-side.", input: z.object({ defaultCurrency: z.enum(["INR", "USD"]).optional(), theme: z.enum(["system", "light", "dark"]).optional(), monthStartDay: z.number().int().min(1).max(28).optional(), netWorth: z.object({ includeLoans: z.boolean().optional(), includeCreditCards: z.boolean().optional(), includeInvestments: z.boolean().optional() }).optional(), ai: z.object({ provider: z.enum(["deepseek", "openai-compatible"]).optional(), baseUrl: z.string().max(200).optional(), model: z.string().max(80).optional(), shareNotes: z.boolean().optional(), apiKey: z.string().max(500).nullable().optional() }).optional() }), effect: "write", handler: (ctx, a) => settings.updateSettings(ctx, a as any) });
 op({ name: "list_audit", title: "Audit log", description: "Recent actions.", input: z.object({ limit: z.number().int().min(1).max(500).default(100), before: z.number().int().optional() }), effect: "read", handler: async (ctx, a) => { const r = await ctx.db.query(`SELECT id, at, actor, action, entity, entity_id, detail FROM tally_audit_log WHERE owner_id=$1 ${a.before ? "AND id<$3" : "AND $3::bigint IS NULL"} ORDER BY id DESC LIMIT $2`, [ctx.owner, a.limit, a.before ?? null]); return r.rows.map((x) => ({ id: num(x.id), at: new Date(x.at).toISOString(), actor: x.actor, action: x.action, entity: x.entity, entityId: x.entity_id, detail: x.detail })); } });
 op({ name: "get_status", title: "Service status", description: "Health, counts and version.", input: z.object({}), effect: "read", ai: true, handler: async (ctx) => { const r = await ctx.db.query("SELECT (SELECT count(*) FROM tally_financial_accounts WHERE owner_id=$1) AS accounts, (SELECT count(*) FROM tally_journal_events WHERE owner_id=$1) AS events, (SELECT count(*) FROM tally_imports WHERE owner_id=$1) AS imports", [ctx.owner]); return { ok: true, version: 3, currencies: CURRENCIES, accounts: num(r.rows[0].accounts), events: num(r.rows[0].events), imports: num(r.rows[0].imports), today: todayISO() }; } });
+
+// ---------- ecosystem links ----------
+const linkApp = z.enum(links.LINK_APPS);
+const linkRelation = z.enum(links.LINK_RELATIONS);
+const linkSourceType = z.enum(links.TALLY_LINK_SOURCE_TYPES);
+op({ name: "list_external_links", title: "List ecosystem links", description: "List cross-app links connecting Tally records to Sapphire and Almanac.", input: z.object({ currency: currency, sourceType: linkSourceType.optional(), sourceId: z.string().optional(), app: linkApp.optional(), relation: linkRelation.optional(), limit: z.number().int().min(1).max(500).optional() }), effect: "read", ai: true, handler: (ctx, a) => links.listExternalLinks(ctx, { ...a, currency: a.currency }) });
+op({ name: "upsert_external_link", title: "Link Tally record to Sapphire or Almanac", description: "Create or update a typed link between a Tally record (transaction, money flow, account, etc.) and Sapphire or Almanac.", input: z.object({ id: uuid.optional(), currency: currency, sourceType: linkSourceType, sourceId: z.string().min(1).max(200), app: linkApp, entityType: z.string().min(1).max(64), externalId: z.string().min(1).max(200), relation: linkRelation.optional(), label: z.string().min(1).max(200), urlPath: z.string().max(500).optional(), metadata: z.record(z.string(), z.unknown()).optional(), notes: z.string().max(500).optional() }), effect: "write", ai: true, handler: (ctx, a) => links.upsertExternalLink(ctx, a) });
+op({ name: "delete_external_link", title: "Delete ecosystem link", description: "Soft-delete a cross-app link without modifying ledger records.", input: z.object({ id: uuid }), effect: "write", destructive: true, handler: (ctx, a) => links.deleteExternalLink(ctx, a.id) });
 
 // ---------- runner ----------
 export type RunOptions = { owner: string; actor: string; idempotencyKey?: string | null };

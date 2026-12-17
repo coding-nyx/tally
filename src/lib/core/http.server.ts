@@ -7,6 +7,7 @@ import { storeFile, getFile } from "./import/import.server.ts";
 import { listTransactions } from "./ledger.server.ts";
 import { mcpHandler } from "./mcp.server.ts";
 import * as ai from "./ai.server.ts";
+import { syncPull } from "./sync.server.ts";
 import { formatMoney, type Currency } from "./money.ts";
 
 const HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
@@ -98,6 +99,14 @@ export async function handleApi(request: Request, env = process.env): Promise<Re
     if (convo && request.method === "DELETE") return json({ ok: true, result: await ai.deleteConversation(owner, convo[1]) });
     const proposal = /^v3\/ai\/proposals\/([0-9a-f-]{36})\/(apply|reject)$/.exec(route);
     if (proposal && request.method === "POST") return json({ ok: true, result: proposal[2] === "apply" ? await ai.applyProposal(owner, proposal[1], "ui") : await ai.rejectProposal(owner, proposal[1]) });
+    if (route === "v3/sync/pull" && request.method === "GET") {
+      const cursor = url.searchParams.get("cursor") ? Number(url.searchParams.get("cursor")) : 0;
+      const limit = url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : 200;
+      const currencyParam = url.searchParams.get("currency");
+      const currency = currencyParam === "INR" || currencyParam === "USD" ? currencyParam : undefined;
+      const result = await withTx(owner, actor, (ctx) => syncPull(ctx, { cursor, limit, currency }), true);
+      return json(result);
+    }
     if (route === "v3/health" && request.method === "GET") return json({ ok: true, status: "ready", version: 3 });
     return json({ ok: false, error: { code: "not_found", message: "No such API route." } }, 404);
   } catch (error) {

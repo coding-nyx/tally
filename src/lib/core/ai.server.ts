@@ -115,8 +115,15 @@ export async function chat(owner: string, input: { conversationId?: string; mess
           if (invalid.length) { result = { accepted: false, errors: invalid.map((v: any) => `${v.op}: ${v.error}`) }; ok = false; }
           else {
             const id = randomUUID();
-            await withTx(owner, "ai", (ctx) => ctx.db.query("INSERT INTO tally_ai_proposals(owner_id,id,conversation_id,kind,payload) VALUES($1,$2,$3,'changes',$4)", [owner, id, conversationId, JSON.stringify({ summary: String(args.summary ?? ""), changes: validated.map((v: any) => ({ op: v.op, args: v.args })) })]));
-            proposals.push({ id, summary: String(args.summary ?? ""), changes: validated.map((v: any) => ({ op: v.op, args: v.args })) });
+            const summary = String(args.summary ?? "");
+            const normalizedChanges = validated.map((v: any) => ({ op: v.op, args: v.args }));
+            await withTx(owner, "ai", (ctx) =>
+              ctx.db.query(
+                "INSERT INTO tally_ai_proposals(owner_id,id,conversation_id,kind,payload,source,summary,changes) VALUES($1,$2,$3,'changes',$4,'assistant',$5,$6)",
+                [owner, id, conversationId, JSON.stringify({ summary, changes: normalizedChanges }), summary, JSON.stringify(normalizedChanges)],
+              ),
+            );
+            proposals.push({ id, summary, changes: normalizedChanges });
             result = { accepted: true, proposalId: id, note: "Shown to the user for confirmation. Tell them what it will do; do not claim it is done." };
           }
         } else {
@@ -150,11 +157,11 @@ export async function applyProposal(owner: string, id: string, actor = "ai") {
     catch (error) { results.push({ op: change.op, ok: false, error: error instanceof Error ? error.message : String(error) }); }
   }
   const status = results.every((r) => r.ok) ? "applied" : "pending";
-  await withTx(owner, actor, (ctx) => ctx.db.query("UPDATE tally_ai_proposals SET status=$3, result=$4 WHERE owner_id=$1 AND id=$2", [owner, id, status, JSON.stringify(results)]));
+  await withTx(owner, actor, (ctx) => ctx.db.query("UPDATE tally_ai_proposals SET status=$3, result=$4, updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, id, status, JSON.stringify(results)]));
   return { id, status, results };
 }
 export async function rejectProposal(owner: string, id: string) {
-  await withTx(owner, "ai", (ctx) => ctx.db.query("UPDATE tally_ai_proposals SET status='rejected' WHERE owner_id=$1 AND id=$2 AND status='pending'", [owner, id]));
+  await withTx(owner, "ai", (ctx) => ctx.db.query("UPDATE tally_ai_proposals SET status='rejected', updated_at=now() WHERE owner_id=$1 AND id=$2 AND status='pending'", [owner, id]));
   return { id, status: "rejected" };
 }
 export async function listConversations(owner: string) {
