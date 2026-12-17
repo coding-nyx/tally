@@ -292,27 +292,21 @@ function Connect() {
     null,
     2,
   );
-  const unifiedHubJson = JSON.stringify(
-    {
-      mcpServers: {
-        "personal-hub": {
-          command: "npx",
-          args: ["-y", "@sapphire/mcp-bridge", "--hub", origin || "https://<host>"],
-        },
-      },
-    },
-    null,
-    2,
-  );
   const restExamples = `GET  ${base}/api/v3/ops            # discovery with JSON schemas\nPOST ${base}/api/v3/op/<name>      # body = arguments\nGET  ${base}/api/v3/sync/pull?cursor=0&currency=INR   # incremental sync_seq delta feed\nPOST ${base}/api/v3/files?currency=INR   # raw upload → fileId\nGET  ${base}/api/v3/export.csv?currency=INR&from=2026-01-01`;
   return (
     <div className="grid gap-4 md:grid-cols-2 items-start">
-      <Panel title="MCP server" subtitle="Streamable HTTP, served by this app. Works from any device on your tailnet.">
+      <Panel title="Tally-only MCP server" subtitle="Isolated Streamable HTTP endpoint for finances only. Keep separate from general coding agents unless explicitly needed.">
         <div className="flex flex-col gap-3.5 text-sm">
           <CopyCodeBlock label="Endpoint" value={`${base}/api/mcp`} />
-          <CopyCodeBlock label="Claude Code" value={`claude mcp add --transport http tally ${base}/api/mcp`} pre />
-          <CopyCodeBlock label="Unified 3-App Hub MCP (Sapphire + Almanac + Tally)" value={unifiedHubJson} pre />
+          <CopyCodeBlock label="Claude Code (Tally only)" value={`claude mcp add --transport http tally ${base}/api/mcp`} pre />
           <CopyCodeBlock label="Standalone Tally stdio relay" value={stdioJson} pre />
+          <p className="text-xs text-muted">
+            Need opt-in multi-app MCP with an explicit allowlist? Configure <code className="font-mono">hub-mcp</code> on{" "}
+            <a href="/hub/#mcp" className="text-accent underline">
+              /hub/#mcp
+            </a>
+            .
+          </p>
           <p className="text-xs text-muted">
             Every operation in the app is a tool (prefixed <code className="font-mono">tally_</code>). Outside the tailnet, set <code className="font-mono">TALLY_ACCESS_TOKENS</code> on the server and send <code className="font-mono">Authorization: Bearer …</code>.
           </p>

@@ -29,9 +29,6 @@ echo "   image $IMAGE (previous ${PREV:-none})"
 # effective compose config of the running project, pointed at this release's files
 FILES=$(docker inspect tally-finance-1 --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' 2>/dev/null | tr ',' '\n' | grep -v override | sed "s#$ROOT/releases/[^/]*/#$REL/#" | sort -u)
 ARGS=""; for f in $FILES; do [ -f "$f" ] && ARGS="$ARGS -f $f"; done
-# keep the gateway's live Caddyfile bind source so compose sees no change for the gateway service
-CADDY_SRC=$(docker inspect tally-gateway-1 --format '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || true)
-[ -n "$CADDY_SRC" ] && sed -i "s#- ./Caddyfile:/etc/caddy/Caddyfile:ro#- $CADDY_SRC:/etc/caddy/Caddyfile:ro#" deploy/hub/compose.yaml
 printf 'services:\n  finance:\n    image: %s\n' "$IMAGE" > deploy/hub/active-image.override.yaml
 [ -n "$PREV" ] && printf 'services:\n  finance:\n    image: %s\n' "$PREV" > deploy/hub/rollback-image.override.yaml
 ENVV=$(docker inspect tally-finance-1 --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep -E '^TALLY_AGENT_(PUBLIC_ORIGIN|WORKSPACE_ID|TRUSTED_PROXY_IPS)=' | sed 's/^/export /')
