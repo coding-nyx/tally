@@ -99,6 +99,32 @@ export async function handleApi(request: Request, env = process.env): Promise<Re
     if (convo && request.method === "DELETE") return json({ ok: true, result: await ai.deleteConversation(owner, convo[1]) });
     const proposal = /^v3\/ai\/proposals\/([0-9a-f-]{36})\/(apply|reject)$/.exec(route);
     if (proposal && request.method === "POST") return json({ ok: true, result: proposal[2] === "apply" ? await ai.applyProposal(owner, proposal[1], "ui") : await ai.rejectProposal(owner, proposal[1]) });
+    if (route === "v3/widget-summary" && request.method === "GET") {
+      const currencyParam = url.searchParams.get("currency");
+      const currency: Currency = currencyParam === "USD" ? "USD" : "INR";
+      const ov: any = await runOp("get_overview", { currency }, { owner, actor });
+      const nw = ov?.netWorth ?? {};
+      const upcoming = Array.isArray(ov?.upcoming) ? ov.upcoming.slice(0, 4) : [];
+      return json({
+        ok: true,
+        module: "tally",
+        currency,
+        netWorthMinor: nw.netMinor ?? 0,
+        assetsMinor: nw.assetsMinor ?? 0,
+        liabilitiesMinor: nw.liabilitiesMinor ?? 0,
+        cashMinor: nw.cashMinor ?? 0,
+        investmentsMinor: nw.investmentsMinor ?? 0,
+        monthIncomeMinor: ov?.month?.incomeMinor ?? ov?.cashflow?.incomeMinor ?? 0,
+        monthExpenseMinor: ov?.month?.expenseMinor ?? ov?.cashflow?.expenseMinor ?? 0,
+        accountCount: Array.isArray(ov?.accounts) ? ov.accounts.filter((a: any) => !a.archived).length : 0,
+        upcomingCount: Array.isArray(ov?.upcoming) ? ov.upcoming.length : 0,
+        upcoming: upcoming.map((u: any) => ({
+          title: u.title ?? u.name ?? "Bill",
+          dueDate: u.dueDate ?? u.date ?? null,
+          amountMinor: u.amountMinor ?? 0,
+        })),
+      });
+    }
     if (route === "v3/sync/pull" && request.method === "GET") {
       const cursor = url.searchParams.get("cursor") ? Number(url.searchParams.get("cursor")) : 0;
       const limit = url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : 200;

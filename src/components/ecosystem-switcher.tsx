@@ -1,50 +1,61 @@
+import { BookOpen, Gem, Landmark, LayoutGrid } from "lucide-react";
+
 export function EcosystemSwitcher({ className = "" }: { className?: string }) {
   const apps = [
     {
-      id: "hub",
-      label: "Hub",
-      href: "/hub/",
+      id: "home",
+      label: "Almanac Home",
+      href: "/almanac/",
+      icon: LayoutGrid,
+      current: false,
+    },
+    {
+      id: "journal",
+      label: "Journal",
+      href: "/almanac/journal/",
+      icon: BookOpen,
       current: false,
     },
     {
       id: "sapphire",
       label: "Sapphire",
-      href: "/notes/",
-      current: false,
-    },
-    {
-      id: "almanac",
-      label: "Almanac",
-      href: "/journal/",
+      href: "/almanac/sapphire/",
+      icon: Gem,
       current: false,
     },
     {
       id: "tally",
       label: "Tally",
-      href: (import.meta.env.BASE_URL || "/finance/").replace(/\/?$/, "/"),
+      href: (import.meta.env.BASE_URL || "/almanac/tally/").replace(/\/?$/, "/"),
+      icon: Landmark,
       current: true,
     },
   ] as const;
 
   return (
     <nav
-      aria-label="Ecosystem apps"
-      className={`grid grid-cols-4 gap-1 rounded-md border border-line bg-paper p-1 text-[11px] ${className}`}
+      aria-label="Almanac modules"
+      className={`grid grid-cols-4 gap-1 rounded-md border border-line bg-paper p-1 ${className}`}
     >
-      {apps.map((app) => (
-        <a
-          key={app.id}
-          href={app.href}
-          aria-current={app.current ? "page" : undefined}
-          className={
-            app.current
-              ? "rounded border border-line-strong bg-surface px-1.5 py-1 text-center font-semibold text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-              : "rounded border border-transparent px-1.5 py-1 text-center text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-          }
-        >
-          {app.label}
-        </a>
-      ))}
+      {apps.map((app) => {
+        const Icon = app.icon;
+        return (
+          <a
+            key={app.id}
+            href={app.href}
+            title={app.label}
+            aria-label={app.label}
+            aria-current={app.current ? "page" : undefined}
+            className={
+              app.current
+                ? "flex h-8 items-center justify-center rounded border border-line-strong bg-surface text-accent transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                : "flex h-8 items-center justify-center rounded border border-transparent text-muted transition-colors hover:bg-surface/60 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            }
+          >
+            <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          </a>
+        );
+      })}
     </nav>
   );
 }

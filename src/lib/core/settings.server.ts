@@ -65,11 +65,52 @@ export async function updateSettings(ctx: Ctx, patch: Partial<Omit<Settings, "ai
   await audit(ctx, "settings.update", "settings", null, { ...rest, ...(netWorth ? { netWorth: next.netWorth } : {}), ai: ai ? { ...ai, apiKey: ai.apiKey === undefined ? undefined : ai.apiKey ? "set" : "removed" } : undefined });
   return getSettings(ctx);
 }
+const CORE_PROVIDER_BASE_URLS: Record<string, string> = {
+  gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
+  openai: "https://api.openai.com/v1",
+  deepseek: "https://api.deepseek.com",
+  openrouter: "https://openrouter.ai/api/v1",
+  groq: "https://api.groq.com/openai/v1",
+  xai: "https://api.x.ai/v1",
+};
+
+async function fetchCoreAiPort(
+  moduleId: string,
+  env: Record<string, string | undefined>,
+): Promise<{ enabled: boolean; provider: string; baseUrl: string; model: string; apiKey: string | null } | null> {
+  const url = env.ALMANAC_CORE_AI_CONFIG_URL?.trim();
+  const token = env.ALMANAC_INTERNAL_IPC_TOKEN?.trim();
+  if (!url || !token) return null;
+  try {
+    const res = await fetch(`${url}?module=${encodeURIComponent(moduleId)}`, {
+      headers: { "x-almanac-internal-token": token },
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; config?: any };
+    return data.ok && data.config ? data.config : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function aiCredentials(ctx: Ctx, env = process.env) {
   const s = await getSettings(ctx, env);
-  const key = (await getSetting<string>(ctx, "ai_api_key")) || env.TALLY_AI_API_KEY?.trim() || "";
-  const baseUrl = (env.TALLY_AI_BASE_URL?.trim() || s.ai.baseUrl).replace(/\/+$/, "");
-  return { apiKey: key, baseUrl, model: env.TALLY_AI_MODEL?.trim() || s.ai.model, provider: s.ai.provider, shareNotes: s.ai.shareNotes };
+  let key = (await getSetting<string>(ctx, "ai_api_key")) || env.TALLY_AI_API_KEY?.trim() || "";
+  let baseUrl = (env.TALLY_AI_BASE_URL?.trim() || s.ai.baseUrl).replace(/\/+$/, "");
+  let model = env.TALLY_AI_MODEL?.trim() || s.ai.model;
+  let provider = s.ai.provider;
+
+  if (!key) {
+    const core = await fetchCoreAiPort("tally", env);
+    if (core && core.enabled && core.apiKey) {
+      key = core.apiKey;
+      baseUrl = (core.baseUrl || CORE_PROVIDER_BASE_URLS[core.provider] || baseUrl).replace(/\/+$/, "");
+      if (core.model) model = core.model;
+      provider = core.provider === "deepseek" ? "deepseek" : "openai-compatible";
+    }
+  }
+  return { apiKey: key, baseUrl, model, provider, shareNotes: s.ai.shareNotes };
 }
 
 // ---------- budgets ----------

@@ -42,7 +42,7 @@ import {
 } from "@/lib/prefs";
 import { TransactionSheet } from "@/components/transaction-sheet";
 import { EcosystemSwitcher } from "@/components/ecosystem-switcher";
-import appCss from "../styles.css?url";
+import appCss from "../styles.css?inline";
 
 const ANTI_FOUC_SCRIPT = `try{var p=JSON.parse(localStorage.getItem('${PREFS_STORAGE_KEY}')||'{}');if(p.theme&&p.theme!=='system')document.documentElement.setAttribute('data-theme',p.theme);if(p.privacyBlur)document.documentElement.classList.add('privacy-blur')}catch(e){}`;
 
@@ -67,8 +67,8 @@ export const Route = createRootRoute({
         href: "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap",
       },
       { rel: "icon", type: "image/svg+xml", href: `${import.meta.env.BASE_URL}favicon.svg` },
-      { rel: "stylesheet", href: appCss },
     ],
+    styles: [{ children: appCss }],
     scripts: [{ children: ANTI_FOUC_SCRIPT }],
   }),
   component: RootLayout,
