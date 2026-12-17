@@ -41,6 +41,7 @@ import {
   type ThemePref,
 } from "@/lib/prefs";
 import { TransactionSheet } from "@/components/transaction-sheet";
+import { EcosystemSwitcher } from "@/components/ecosystem-switcher";
 import appCss from "../styles.css?url";
 
 const ANTI_FOUC_SCRIPT = `try{var p=JSON.parse(localStorage.getItem('${PREFS_STORAGE_KEY}')||'{}');if(p.theme&&p.theme!=='system')document.documentElement.setAttribute('data-theme',p.theme);if(p.privacyBlur)document.documentElement.classList.add('privacy-blur')}catch(e){}`;
@@ -263,6 +264,8 @@ function AppShell() {
                 ))}
               </div>
             </div>
+
+            <EcosystemSwitcher className="mt-4" />
 
             {/* Add Entry Hero CTA */}
             <button
@@ -510,6 +513,10 @@ function AppShell() {
                   </div>
                   <ChevronRight className="size-4 shrink-0 text-faint" />
                 </button>
+
+                <div className="mt-3">
+                  <EcosystemSwitcher />
+                </div>
               </div>
             </div>
           ) : null}

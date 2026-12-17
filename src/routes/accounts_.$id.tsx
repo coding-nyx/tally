@@ -9,6 +9,7 @@ import { TransactionRow } from "@/components/transaction-row";
 import { TransactionSheet } from "@/components/transaction-sheet";
 import { AccountSheet } from "@/components/account-sheet";
 import { HoldingSheet, ValuationSheet } from "@/components/investment-sheets";
+import { ExternalLinksPanel } from "@/components/external-links-panel";
 import { TYPE_LABEL, HOLDING_LABEL, fmtDate, relativeDays } from "@/components/format";
 import { formatMoney, parseMoneyInput, minorToInput } from "@/lib/core/money";
 import { addMonthsAnchored, daysBetween, monthKey, shiftMonth, todayISO } from "@/lib/core/dates";
@@ -528,6 +529,8 @@ function AccountPage() {
           )}
         </Panel>
       </div>
+
+      <ExternalLinksPanel sourceType="account" sourceId={a.id} />
 
       <TransactionSheet
         open={addOpen || (!!editTx && !editTx.pay)}

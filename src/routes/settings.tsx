@@ -292,14 +292,27 @@ function Connect() {
     null,
     2,
   );
-  const restExamples = `GET  ${base}/api/v3/ops            # discovery with JSON schemas\nPOST ${base}/api/v3/op/<name>      # body = arguments\nPOST ${base}/api/v3/files?currency=INR   # raw upload → fileId\nGET  ${base}/api/v3/export.csv?currency=INR&from=2026-01-01`;
+  const unifiedHubJson = JSON.stringify(
+    {
+      mcpServers: {
+        "personal-hub": {
+          command: "npx",
+          args: ["-y", "@sapphire/mcp-bridge", "--hub", origin || "https://<host>"],
+        },
+      },
+    },
+    null,
+    2,
+  );
+  const restExamples = `GET  ${base}/api/v3/ops            # discovery with JSON schemas\nPOST ${base}/api/v3/op/<name>      # body = arguments\nGET  ${base}/api/v3/sync/pull?cursor=0&currency=INR   # incremental sync_seq delta feed\nPOST ${base}/api/v3/files?currency=INR   # raw upload → fileId\nGET  ${base}/api/v3/export.csv?currency=INR&from=2026-01-01`;
   return (
     <div className="grid gap-4 md:grid-cols-2 items-start">
       <Panel title="MCP server" subtitle="Streamable HTTP, served by this app. Works from any device on your tailnet.">
         <div className="flex flex-col gap-3.5 text-sm">
           <CopyCodeBlock label="Endpoint" value={`${base}/api/mcp`} />
           <CopyCodeBlock label="Claude Code" value={`claude mcp add --transport http tally ${base}/api/mcp`} pre />
-          <CopyCodeBlock label="Stdio relay (desktop clients)" value={stdioJson} pre />
+          <CopyCodeBlock label="Unified 3-App Hub MCP (Sapphire + Almanac + Tally)" value={unifiedHubJson} pre />
+          <CopyCodeBlock label="Standalone Tally stdio relay" value={stdioJson} pre />
           <p className="text-xs text-muted">
             Every operation in the app is a tool (prefixed <code className="font-mono">tally_</code>). Outside the tailnet, set <code className="font-mono">TALLY_ACCESS_TOKENS</code> on the server and send <code className="font-mono">Authorization: Bearer …</code>.
           </p>
